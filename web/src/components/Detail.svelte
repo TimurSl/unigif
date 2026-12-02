@@ -56,12 +56,15 @@
     }
   }
 
-  const formats: { id: Format; label: string }[] = [
+  const allFormats: { id: Format; label: string }[] = [
     { id: 'mp4', label: 'MP4' },
     { id: 'gif', label: 'GIF' },
     { id: 'webm', label: 'WebM' },
     { id: 'webp', label: 'WebP' },
   ];
+  // A video's sound only survives in MP4 and WebM.
+  const formats = $derived(gif?.kind === 'video' ? allFormats.filter((f) => f.id === 'mp4' || f.id === 'webm') : allFormats);
+  const isVideo = $derived(gif?.kind === 'video');
 
   function sizes(g: Gif): string {
     const stored = `${size(g.media?.mp4?.bytes ?? 0)} stored`;
@@ -114,9 +117,9 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="scrim" role="presentation" onmousedown={(e) => e.target === e.currentTarget && closeGif()}>
-  <div class="detail" role="dialog" aria-modal="true" aria-label="GIF details" tabindex="-1" bind:this={dialog}>
+  <div class="detail" role="dialog" aria-modal="true" aria-label={isVideo ? 'Video details' : 'GIF details'} tabindex="-1" bind:this={dialog}>
     <header>
-      <h2>GIF</h2>
+      <h2>{isVideo ? 'Video' : 'GIF'}</h2>
       <button class="btn ghost" type="button" aria-label="Close" onclick={closeGif}><kbd>Esc</kbd> ✕</button>
     </header>
     {#if failed}
@@ -127,7 +130,13 @@
       <div class="body">
         <div class="player" style:aspect-ratio={gif.width && gif.height ? `${gif.width} / ${gif.height}` : undefined}>
           {#if src}
-            <video {src} autoplay muted loop playsinline controls aria-label={gif.description || undefined}></video>
+            {#if isVideo}
+              <!-- A video plays with its sound, so it waits for the viewer instead of autoplaying. There are no captions to offer. -->
+              <!-- svelte-ignore a11y_media_has_caption -->
+              <video {src} playsinline controls preload="metadata" poster={gif.media?.poster ? mediaPath(gif.media.poster.url) : undefined} aria-label={gif.description || undefined} data-testid="video-player"></video>
+            {:else}
+              <video {src} autoplay muted loop playsinline controls aria-label={gif.description || undefined}></video>
+            {/if}
           {:else}
             <p class="status">{gif.status === 'failed' ? 'Could not be processed' : 'Processing…'}</p>
           {/if}
@@ -142,7 +151,7 @@
               {#each gif.tags as t (t)}
                 <button class="chip tag" type="button" onclick={() => showTag(t)}>#{t}</button>
               {:else}
-                <span class="muted">None yet. This GIF is in Unsorted.</span>
+                <span class="muted">None yet. This {isVideo ? 'video' : 'GIF'} is in Unsorted.</span>
               {/each}
             </div>
           </section>
@@ -182,6 +191,7 @@
                 <dt>Stored</dt>
                 <dd data-testid="sizes">{sizes(gif)}</dd>
               {/if}
+              <dt>Kind</dt><dd data-testid="kind">{isVideo ? (gif.has_audio ? 'Video with sound' : 'Video (no sound)') : 'GIF'}</dd>
               <dt>Source</dt><dd>{gif.source.type}</dd>
               <dt>Added</dt><dd>{new Date(gif.created_at).toLocaleString()}</dd>
             </dl>

@@ -14,8 +14,14 @@ export interface OnDemandFile {
   on_demand: true;
 }
 
+export type Kind = 'gif' | 'video';
+/** What an upload becomes: `auto` makes a video of a file with sound. */
+export type UploadKind = Kind | 'auto';
+
 export interface Gif {
   id: string;
+  /** A GIF is stored silent and loops; a video keeps its sound. */
+  kind: Kind;
   status: 'processing' | 'ready' | 'failed';
   tags: string[];
   description: string | null;
@@ -23,6 +29,8 @@ export interface Gif {
   height: number | null;
   duration_ms: number | null;
   has_alpha: boolean;
+  /** The MP4 has a sound track (videos only). */
+  has_audio: boolean;
   /** Size of the file as it was added. */
   bytes_original: number;
   /** Whether that file is kept next to the MP4. */
@@ -183,6 +191,8 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
 export interface ListParams {
   q?: string;
   unsorted?: boolean;
+  /** The server lists GIFs only unless told otherwise. */
+  kind?: Kind | 'any';
   /** The trash instead of the library (needs the delete scope). */
   trash?: boolean;
   sort?: 'new' | 'old' | 'used';
@@ -248,8 +258,8 @@ export const api = {
     request<ApiKey>('PATCH', `/keys/${id}`, { body: b }),
   revokeKey: (id: string) => request<void>('DELETE', `/keys/${id}`),
 
-  upload: (file: Blob, type: string) =>
-    request<Gif>('POST', `/gifs${qs({ source: 'web', wait: 0 })}`, {
+  upload: (file: Blob, type: string, kind: UploadKind = 'gif') =>
+    request<Gif>('POST', `/gifs${qs({ source: 'web', wait: 0, kind })}`, {
       raw: file,
       headers: { 'Content-Type': type || 'application/octet-stream' },
     }),
@@ -270,7 +280,8 @@ export const api = {
         wait: 0,
       },
     }),
-  addUrl: (url: string) => request<Gif>('POST', '/gifs', { body: { url, source: 'url', wait: 0 } }),
+  addUrl: (url: string, kind: UploadKind = 'gif') =>
+    request<Gif>('POST', '/gifs', { body: { url, source: 'url', wait: 0, kind } }),
 };
 
 /** Media URLs are absolute (built from publicUrl); the UI always loads them from its own origin. */

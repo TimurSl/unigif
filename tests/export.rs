@@ -54,7 +54,8 @@ async fn an_export_restores_into_an_empty_instance() {
 
     // Import into a fresh instance.
     let b = Harness::new().await;
-    let opts = unigif::import::Options { dir: zip.clone(), tags_from_folders: false };
+    let opts =
+        unigif::import::Options { dir: zip.clone(), tags_from_folders: false, kind: Default::default() };
     let r = unigif::import::run(&b.app, &opts).await.unwrap();
     assert_eq!((r.added, r.duplicates, r.rejected, r.failed), (3, 0, 0, 0));
 
@@ -97,7 +98,7 @@ async fn a_zip_that_is_not_an_export_is_refused() {
     z.start_file("a.txt", zip::write::SimpleFileOptions::default()).unwrap();
     std::io::Write::write_all(&mut z, b"hello").unwrap();
     z.finish().unwrap();
-    let opts = unigif::import::Options { dir: path, tags_from_folders: false };
+    let opts = unigif::import::Options { dir: path, tags_from_folders: false, kind: Default::default() };
     let err = unigif::import::run(&h.app, &opts).await.unwrap_err();
     assert!(err.to_string().contains("not a unigif export"), "{err}");
 }

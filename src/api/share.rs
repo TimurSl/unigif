@@ -87,13 +87,15 @@ pub async fn page(
         .map(|v| (v.width.unwrap_or(0), v.height.unwrap_or(0)))
         .unwrap_or((0, 0));
 
+    let video = row.kind() == media::Kind::Video;
+    let title = if video { "Video" } else { "GIF" };
     let mut head = String::new();
     let mut meta = |kind: &str, name: &str, value: &str| {
         head.push_str(&format!("<meta {kind}=\"{}\" content=\"{}\">\n", esc(name), esc(value)));
     };
     meta("property", "og:site_name", "Unigif");
     meta("property", "og:type", "video.other");
-    meta("property", "og:title", "GIF");
+    meta("property", "og:title", title);
     meta("property", "og:url", &page_url);
     meta("property", "og:image", &poster);
     meta("property", "og:image:type", "image/webp");
@@ -111,15 +113,26 @@ pub async fn page(
         meta("property", "og:image:height", &ph.to_string());
     }
     meta("name", "twitter:card", "summary_large_image");
-    meta("name", "twitter:title", "GIF");
+    meta("name", "twitter:title", title);
     meta("name", "twitter:image", &poster);
     meta("name", "robots", "noindex");
 
     let size = if w > 0 && h > 0 { format!(" width=\"{w}\" height=\"{h}\"") } else { String::new() };
+    // A GIF plays like one; a video waits for the viewer and has its sound.
+    let playback = if video {
+        "playsinline controls preload=\"metadata\""
+    } else {
+        "autoplay loop muted playsinline controls"
+    };
+    let formats = if video {
+        format!("<a href=\"/g/{id}.mp4\">MP4</a><a href=\"/g/{id}.webm\">WebM</a>")
+    } else {
+        format!("<a href=\"/g/{id}.mp4\">MP4</a><a href=\"/g/{id}.gif\">GIF</a><a href=\"/g/{id}.webm\">WebM</a><a href=\"/g/{id}.webp\">WebP</a>")
+    };
     let body = format!(
         "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-<title>GIF</title>\n{head}\
+<title>{title}</title>\n{head}\
 <style>\
 html{{color-scheme:dark}}\
 body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0a0a;color:#fafafa;font:14px/1.5 system-ui,sans-serif}}\
@@ -129,8 +142,8 @@ nav{{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}}\
 a{{color:#a1a1a1}}a:hover{{color:#fafafa}}\
 </style>\n\
 <body><main>\n\
-<video src=\"/m/{id}/full.mp4\" poster=\"/m/{id}/poster.webp\"{size} autoplay loop muted playsinline controls></video>\n\
-<nav><a href=\"/g/{id}.mp4\">MP4</a><a href=\"/g/{id}.gif\">GIF</a><a href=\"/g/{id}.webm\">WebM</a><a href=\"/g/{id}.webp\">WebP</a></nav>\n\
+<video src=\"/m/{id}/full.mp4\" poster=\"/m/{id}/poster.webp\"{size} {playback}></video>\n\
+<nav>{formats}</nav>\n\
 </main></body></html>\n"
     );
 

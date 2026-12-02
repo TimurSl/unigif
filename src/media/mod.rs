@@ -76,6 +76,60 @@ impl SourceKind {
     }
 }
 
+/// What a library item is. A GIF is stored silent and loops; a video keeps
+/// its sound and is sent as a normal video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Kind {
+    #[default]
+    Gif,
+    Video,
+}
+
+impl Kind {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "gif" => Some(Self::Gif),
+            "video" => Some(Self::Video),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gif => "gif",
+            Self::Video => "video",
+        }
+    }
+}
+
+/// The kind asked for at upload time. `Auto` makes a video of a source that
+/// has an audio track and a GIF of everything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KindChoice {
+    #[default]
+    Gif,
+    Video,
+    Auto,
+}
+
+impl KindChoice {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "gif" => Some(Self::Gif),
+            "video" => Some(Self::Video),
+            "auto" => Some(Self::Auto),
+            _ => None,
+        }
+    }
+}
+
+impl SourceKind {
+    /// A container that can carry sound (as opposed to an image format).
+    pub fn is_video_container(self) -> bool {
+        matches!(self, Self::Mp4 | Self::Matroska)
+    }
+}
+
 /// The fixed list of variant names that exist. There is no free-form size
 /// parameter, so nobody can fill the disk by requesting thousands of sizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +259,16 @@ mod tests {
         assert_eq!(Variant::parse("full.webm"), Some(Variant::FullWebm));
         assert!(Variant::FullMp4.is_stored() && !Variant::FullGif.is_stored());
         assert_eq!(Variant::parse("full.png"), None);
+    }
+
+    #[test]
+    fn kinds_parse() {
+        assert_eq!(Kind::parse("video"), Some(Kind::Video));
+        assert_eq!(Kind::parse("gif").map(Kind::as_str), Some("gif"));
+        assert_eq!(Kind::parse("any"), None);
+        assert_eq!(KindChoice::parse("auto"), Some(KindChoice::Auto));
+        assert_eq!(KindChoice::default(), KindChoice::Gif);
+        assert!(SourceKind::Mp4.is_video_container() && !SourceKind::Gif.is_video_container());
     }
 
     #[test]

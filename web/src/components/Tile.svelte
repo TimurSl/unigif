@@ -116,7 +116,16 @@
   // The description is the alt text when there is one; the hashtags follow it.
   const label = $derived.by(() => {
     const tags = gif.tags.length ? `tagged ${gif.tags.map((t) => '#' + t).join(' ')}` : 'without hashtags';
-    return gif.description ? `${gif.description}, ${tags}` : `GIF ${tags}`;
+    const video = gif.kind === 'video';
+    if (gif.description) return video ? `${gif.description}, video ${tags}` : `${gif.description}, ${tags}`;
+    return `${video ? 'Video' : 'GIF'} ${tags}`;
+  });
+
+  /** `0:42` on video tiles. */
+  const length = $derived.by(() => {
+    if (gif.kind !== 'video' || !gif.duration_ms) return '';
+    const s = Math.round(gif.duration_ms / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   });
 </script>
 
@@ -159,6 +168,12 @@
       {/if}
     {/if}
   </button>
+  {#if gif.kind === 'video'}
+    <span class="video-badge" data-testid="video-badge" aria-hidden="true">
+      {#if gif.has_audio}<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /></svg>{/if}
+      {length || 'Video'}
+    </span>
+  {/if}
   {#if gif.tags.length}
     <div class="meta">
       <span class="tags tag">{gif.tags.map((t) => '#' + t).join(' ')}</span>
@@ -234,6 +249,24 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .video-badge {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgb(10 10 10 / 0.75);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .tile:hover .video-badge,
+  .tile:focus-within .video-badge {
+    opacity: 0;
   }
   .copy {
     position: absolute;

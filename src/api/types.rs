@@ -12,6 +12,8 @@ use crate::db::gifs::{GifRow, VariantRow};
 #[derive(Debug, Serialize)]
 pub struct GifObject {
     pub id: String,
+    /// `gif` (silent, loops) or `video` (keeps its sound).
+    pub kind: String,
     pub status: String,
     pub tags: Vec<String>,
     pub description: Option<String>,
@@ -19,6 +21,8 @@ pub struct GifObject {
     pub height: Option<i64>,
     pub duration_ms: Option<i64>,
     pub has_alpha: bool,
+    /// `media.mp4` has a sound track (videos only).
+    pub has_audio: bool,
     /// Size of the file as it was added.
     pub bytes_original: i64,
     /// Whether that file is kept next to the MP4 (GIF, WebP and PNG sources
@@ -110,6 +114,8 @@ impl GifObject {
             created_at: rfc3339(row.created_at),
             sorted_at: row.sorted_at.map(rfc3339),
             has_alpha: row.has_alpha != 0,
+            has_audio: row.has_audio != 0,
+            kind: row.kind,
             bytes_original: row.bytes_original,
             original_kept: row.original_kept != 0,
             id: row.id,

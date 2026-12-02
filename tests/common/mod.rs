@@ -171,6 +171,40 @@ pub fn gif(dir: &Path, name: &str, size: &str, seed: u32) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
+/// A short clip with a sound track. `audio` is an ffmpeg audio encoder
+/// (`aac`, `libopus`); the container follows `name`'s extension.
+pub fn video_with_sound(dir: &Path, name: &str, size: &str, secs: u32, audio: &str, seed: u32) -> Vec<u8> {
+    let path = dir.join(name);
+    let video_codec = if name.ends_with(".webm") { "libvpx-vp9" } else { "libx264" };
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        &format!("testsrc2=size={size}:rate=10:duration={secs},hue=h={}", seed * 40),
+        "-f",
+        "lavfi",
+        "-i",
+        &format!("sine=frequency={}:duration={secs}", 300 + seed * 50),
+        "-c:v",
+        video_codec,
+        "-pix_fmt",
+        "yuv420p",
+        "-deadline",
+        "realtime",
+        "-preset",
+        "ultrafast",
+        "-c:a",
+        audio,
+        "-shortest",
+        path.to_str().unwrap(),
+    ]);
+    std::fs::read(path).unwrap()
+}
+
+pub fn audio_stream(v: &serde_json::Value) -> Option<&serde_json::Value> {
+    v["streams"].as_array().unwrap().iter().find(|s| s["codec_type"] == "audio")
+}
+
 /// A red square on a genuinely transparent background. Only a palette with a
 /// reserved transparent entry yields a GIF that really has alpha.
 pub fn transparent_gif_fixture(path: &std::path::Path) {

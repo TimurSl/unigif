@@ -6,6 +6,10 @@ info:
   description: |
     A hashtag-first GIF library. Every GIF carries hashtags; a GIF without any is "unsorted".
 
+    An item is either a `gif` (stored silent, plays as a looping GIF) or a `video` (keeps its sound and
+    is meant to be sent as a normal video). Add a video with `kind=video`; `GET /gifs` lists GIFs only
+    unless it is given `kind=video` or `kind=any`.
+
     Authentication: send an API key as `Authorization: Bearer ugf_…` (or `X-API-Key`). The owner's web
     session uses the `unigif_session` cookie instead. Keys in query strings are rejected.
     Each operation lists the scope it needs (`x-scope`); a login session has every scope.
@@ -146,6 +150,7 @@ paths:
         - {name: q, in: query, schema: {type: string}, description: Search words}
         - {name: tag, in: query, schema: {type: string}, style: form, explode: true, description: A hashtag the GIF must carry; repeatable}
         - {name: unsorted, in: query, schema: {type: boolean}, description: Only GIFs without hashtags}
+        - {name: kind, in: query, schema: {type: string, enum: [gif, video, any], default: gif}, description: "Which items to list. Defaults to `gif`, so clients written before videos existed never get one"}
         - {name: sort, in: query, schema: {type: string, enum: [new, old, used], default: new}, description: "`used` orders by use count, then recency"}
         - {name: status, in: query, schema: {type: string, default: "ready,processing"}, description: Comma-separated statuses to include}
         - {name: trash, in: query, schema: {type: boolean}, description: List the trash instead (needs the delete scope)}
@@ -177,6 +182,7 @@ paths:
         - {name: source_id, in: query, schema: {type: string, maxLength: 256}, description: Makes retries idempotent}
         - {name: description, in: query, schema: {type: string, maxLength: 2000}}
         - {name: wait, in: query, schema: {type: integer, minimum: 0, maximum: 60, default: 10}, description: Seconds to wait for processing}
+        - {name: kind, in: query, schema: {$ref: '#/components/schemas/KindChoice'}}
       requestBody:
         required: true
         content:
@@ -194,6 +200,7 @@ paths:
                 source_id: {type: string}
                 description: {type: string}
                 wait: {type: integer}
+                kind: {$ref: '#/components/schemas/KindChoice'}
           application/json:
             schema: {$ref: '#/components/schemas/AddByUrl'}
       responses:
@@ -828,6 +835,7 @@ components:
     Media:
       type: object
       required: [mp4, preview_mp4, poster, gif, preview_gif, webm, webp]
+      description: For a video, `webm` keeps the sound (Opus) and the image formats cover at most the first `media.maxDurationSecs` seconds.
       properties:
         gif: {$ref: '#/components/schemas/OnDemandFile'}
         preview_gif: {$ref: '#/components/schemas/OnDemandFile'}
@@ -841,9 +849,10 @@ components:
           oneOf: [{$ref: '#/components/schemas/MediaFile'}, {type: "null"}]
     Gif:
       type: object
-      required: [id, status, tags, description, width, height, duration_ms, has_alpha, bytes_original, original_kept, thumbhash, source, created_at, sorted_at, page_url, media]
+      required: [id, kind, status, tags, description, width, height, duration_ms, has_alpha, has_audio, bytes_original, original_kept, thumbhash, source, created_at, sorted_at, page_url, media]
       properties:
         id: {type: string, minLength: 12, maxLength: 12}
+        kind: {type: string, enum: [gif, video], description: "`video`: `media.mp4` keeps the sound and `media.preview_mp4` (silent) covers only the first seconds (`video.previewSecs`); send it as a video, not as a GIF"}
         page_url: {type: string, description: 'Public share page with OpenGraph tags. /g/{id}.mp4, .gif, .webm and .webp redirect to the file'}
         status: {type: string, enum: [processing, ready, failed]}
         tags:
@@ -854,6 +863,7 @@ components:
         height: {type: [integer, "null"]}
         duration_ms: {type: [integer, "null"]}
         has_alpha: {type: boolean}
+        has_audio: {type: boolean, description: "`media.mp4` has a sound track (only ever true for videos)"}
         bytes_original: {type: integer, description: Size of the file as it was added}
         original_kept: {type: boolean, description: Whether that file is kept next to the MP4 (by default only sources with transparency; see media.keepOriginals)}
         thumbhash: {type: [string, "null"], description: Base64 ThumbHash placeholder}
@@ -889,6 +899,16 @@ components:
         source_id: {type: string}
         description: {type: string}
         wait: {type: integer}
+        kind: {$ref: '#/components/schemas/KindChoice'}
+    KindChoice:
+      type: string
+      enum: [gif, video, auto]
+      default: gif
+      description: |
+        `gif` stores the file silent (an audio track is dropped). `video` keeps the sound (AAC in
+        `full.mp4`); it must be an MP4, WebM or MKV file and has its own, longer length limits
+        (`video.maxDurationSecs`). `auto` makes a video of a video file that has sound, a GIF of
+        anything else. A duplicate upload returns the existing item whatever kind it has.
     PatchGif:
       type: object
       properties:

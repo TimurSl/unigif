@@ -86,6 +86,7 @@ pub struct Config {
     pub cache_dir: PathBuf,
     pub upload: UploadConfig,
     pub media: MediaConfig,
+    pub video: VideoConfig,
     pub auth: AuthConfig,
     pub rate_limit: RateLimitConfig,
     pub cors: CorsConfig,
@@ -152,6 +153,39 @@ pub struct MediaConfig {
     pub transcode_timeout_secs: u64,
     pub ffmpeg: String,
     pub ffprobe: String,
+}
+
+/// Items added as `kind=video`: stored with their sound. Sizes, frame rate
+/// and length have their own, larger limits than GIFs. The upload size cap
+/// (`upload.maxSize`) is shared, so raise it for long videos.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoConfig {
+    /// Longest edge of the stored `full.mp4`, never upscaled.
+    pub long_edge: u32,
+    pub crf: u8,
+    pub max_fps: u32,
+    pub max_duration_secs: u32,
+    pub max_frames: u32,
+    /// AAC bitrate used when the source's audio has to be re-encoded
+    /// (AAC sources are copied as they are).
+    pub audio_bitrate_kbps: u32,
+    /// Length of the silent `preview.mp4` shown in pickers.
+    pub preview_secs: u32,
+}
+
+impl Default for VideoConfig {
+    fn default() -> Self {
+        Self {
+            long_edge: 1280,
+            crf: 24,
+            max_fps: 60,
+            max_duration_secs: 600,
+            max_frames: 36_000,
+            audio_bitrate_kbps: 128,
+            preview_secs: 6,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,6 +324,7 @@ impl Default for Config {
             cache_dir: "./data/cache".into(),
             upload: UploadConfig::default(),
             media: MediaConfig::default(),
+            video: VideoConfig::default(),
             auth: AuthConfig::default(),
             rate_limit: RateLimitConfig::default(),
             cors: CorsConfig::default(),
@@ -378,6 +413,12 @@ impl Config {
         }
         if self.media.webp_quality > 100 || self.media.webm_crf > 63 {
             bail!("media.webpQuality is 0-100 and media.webmCrf is 0-63");
+        }
+        if self.video.long_edge < 16 || self.video.max_fps == 0 || self.video.preview_secs == 0 {
+            bail!("video.longEdge must be at least 16, video.maxFps and video.previewSecs at least 1");
+        }
+        if self.video.crf > 51 || !(32..=512).contains(&self.video.audio_bitrate_kbps) {
+            bail!("video.crf is 0-51 and video.audioBitrateKbps is 32-512");
         }
         if self.auth.session_days == 0 {
             bail!("auth.sessionDays must be at least 1");

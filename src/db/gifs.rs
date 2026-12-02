@@ -34,6 +34,15 @@ pub struct GifRow {
     pub created_at: i64,
     pub sorted_at: Option<i64>,
     pub deleted_at: Option<i64>,
+    /// `gif` or `video`.
+    pub kind: String,
+    pub has_audio: i64,
+}
+
+impl GifRow {
+    pub fn kind(&self) -> crate::media::Kind {
+        crate::media::Kind::parse(&self.kind).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -243,6 +252,8 @@ pub struct ListParams {
     /// Hashtags a GIF must not carry.
     pub exclude: Vec<String>,
     pub unsorted: bool,
+    /// Only items of this kind; `None` lists both.
+    pub kind: Option<crate::media::Kind>,
     /// Matches nothing (a search token that cannot be a hashtag).
     pub impossible: bool,
     pub statuses: Vec<String>,
@@ -267,6 +278,9 @@ fn push_filters(qb: &mut QueryBuilder<'_, Sqlite>, p: &ListParams, vis: &Visibil
     }
     if p.unsorted {
         qb.push(" AND g.tag_count = 0");
+    }
+    if let Some(kind) = p.kind {
+        qb.push(" AND g.kind = ").push_bind(kind.as_str());
     }
     for t in &p.tags {
         qb.push(" AND g.id IN (SELECT gt.gif_id FROM gif_tags gt WHERE gt.tag_id = (SELECT id FROM tags WHERE name = ");

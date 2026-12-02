@@ -23,6 +23,11 @@ pub struct Source<'a> {
     /// The kept original rather than `full.mp4`. Only then can transparency
     /// survive, so only then is the palette told to reserve it.
     pub is_original: bool,
+    /// The item is a video: `full.webm` keeps its sound, image outputs are
+    /// cut to the GIF length limit, and the longer ingest timeout applies.
+    pub video: bool,
+    /// The source has a sound track worth keeping.
+    pub has_audio: bool,
 }
 
 /// Width to scale to: the configured edge, never upscaled.
@@ -71,13 +76,20 @@ pub async fn convert(
     if variant.is_stored() {
         bail!("{} is not an on-demand variant", variant.file_name());
     }
-    let timeout = Duration::from_secs(cfg.timeout_secs);
+    let timeout = Duration::from_secs(if src.video { cfg.transcode_timeout_secs } else { cfg.timeout_secs });
     let info: ProbeInfo =
         probe::probe(ff, src.path, src.demuxer).await.context("probing conversion source")?;
     let alpha = has_alpha && src.is_original;
+    let sound = variant == Variant::FullWebm && src.video && src.has_audio;
 
-    let mut a = args!["-an"];
+    let mut a = if sound { Vec::new() } else { args!["-an"] };
     a.extend(input(src.path, src.demuxer));
+    if src.video && variant != Variant::FullWebm {
+        a.extend(args!["-t", cfg.max_duration_secs.to_string()]);
+    }
+    if sound {
+        a.extend(args!["-map", "0:V:0", "-map", "0:a:0", "-c:a", "libopus", "-b:a", "96k"]);
+    }
     match variant {
         Variant::FullGif | Variant::PreviewGif => {
             let (cap_w, cap_fps) = if variant == Variant::FullGif {

@@ -13,7 +13,7 @@ use crate::app::App;
 use crate::db::gifs::{self, GifRow};
 use crate::db::now_ms;
 use crate::error::ApiError;
-use crate::media::{self, probe, SourceKind};
+use crate::media::{self, probe, Kind, KindChoice, SourceKind};
 use crate::tags;
 
 pub mod worker;
@@ -43,6 +43,9 @@ pub struct AddRequest {
     pub description: Option<String>,
     pub added_by_key: Option<String>,
     pub wait: Duration,
+    /// GIF (silent, the default), video (keeps its sound) or decided by
+    /// whether the source has an audio track.
+    pub kind: KindChoice,
 }
 
 impl AddRequest {
@@ -55,6 +58,7 @@ impl AddRequest {
             description: None,
             added_by_key: None,
             wait: Duration::ZERO,
+            kind: KindChoice::Gif,
         }
     }
 }
@@ -136,7 +140,22 @@ pub async fn add(app: &App, upload: Upload, mut req: AddRequest) -> Result<Added
         tracing::debug!(error = ?e, "probe failed");
         ApiError::InvalidMedia("the file is not a decodable animation or video".into())
     })?;
-    probe::check_limits(&info, &app.cfg.media).map_err(ApiError::InvalidMedia)?;
+    let item = match req.kind {
+        KindChoice::Gif => Kind::Gif,
+        KindChoice::Video => Kind::Video,
+        KindChoice::Auto if kind.is_video_container() && info.has_audio => Kind::Video,
+        KindChoice::Auto => Kind::Gif,
+    };
+    if item == Kind::Video && !kind.is_video_container() {
+        return Err(ApiError::UnsupportedMedia(
+            "a video must be an MP4, WebM or MKV file; add images and GIFs as kind=gif".into(),
+        ));
+    }
+    match item {
+        Kind::Gif => probe::check_limits(&info, &app.cfg.media),
+        Kind::Video => probe::check_video_limits(&info, &app.cfg.media, &app.cfg.video),
+    }
+    .map_err(ApiError::InvalidMedia)?;
     probe::check_decodes(&app.ff, &upload.path, kind).await.map_err(|e| {
         tracing::debug!(error = ?e, "first-frame decode failed");
         ApiError::InvalidMedia("the file is not a decodable animation or video".into())
@@ -148,7 +167,7 @@ pub async fn add(app: &App, upload: Upload, mut req: AddRequest) -> Result<Added
     let work = worker::source_path(&app.cfg, &id);
     move_file(&upload.path, &work).await.map_err(anyhow::Error::from)?;
 
-    match insert(app, &id, &upload, kind, &req).await {
+    match insert(app, &id, &upload, kind, item, &req).await {
         Ok(()) => {}
         Err(e) if is_unique_violation(&e) => {
             // Lost a race with a concurrent identical upload.
@@ -221,14 +240,15 @@ async fn insert(
     id: &str,
     up: &Upload,
     kind: SourceKind,
+    item: Kind,
     req: &AddRequest,
 ) -> Result<(), sqlx::Error> {
     let now = now_ms();
     let mut tx = crate::db::begin_write(&app.db).await?;
     sqlx::query(
         "INSERT INTO gifs (id, status, sha256, original_mime, bytes_original, description,
-                           source, source_id, source_url, added_by_key, created_at)
-         VALUES (?, 'processing', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           source, source_id, source_url, added_by_key, created_at, kind)
+         VALUES (?, 'processing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id)
     .bind(&up.sha256[..])
@@ -240,6 +260,7 @@ async fn insert(
     .bind(&req.source_url)
     .bind(&req.added_by_key)
     .bind(now)
+    .bind(item.as_str())
     .execute(&mut *tx)
     .await?;
     if let Err(e) = tags::add_tags(&mut tx, id, &req.tags, now).await {

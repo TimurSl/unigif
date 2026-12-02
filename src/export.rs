@@ -44,6 +44,13 @@ pub struct Entry {
     pub use_count: i64,
     #[serde(default)]
     pub last_used_at: Option<String>,
+    /// `gif` or `video`; archives written before videos existed have none.
+    #[serde(default = "gif_kind")]
+    pub kind: String,
+}
+
+fn gif_kind() -> String {
+    "gif".into()
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -97,6 +104,7 @@ pub async fn export(app: &App, dest: &Path) -> Result<ExportSummary> {
             created_at: crate::api::types::rfc3339(row.created_at),
             use_count: row.use_count,
             last_used_at: row.last_used_at.map(crate::api::types::rfc3339),
+            kind: row.kind,
             id: row.id,
         });
     }
@@ -240,6 +248,10 @@ async fn import_one(app: &App, archive: &Path, entry: &Entry) -> Result<(String,
         req.source_id = entry.source.id.clone();
         req.source_url = entry.source.url.clone();
         req.description = entry.description.clone();
+        req.kind = match media::Kind::parse(&entry.kind) {
+            Some(media::Kind::Video) => media::KindChoice::Video,
+            _ => media::KindChoice::Gif,
+        };
         let added = ingest::add(app, upload, req).await.map_err(|e| anyhow::anyhow!("{e}"))?;
         if !added.duplicate {
             // Keep the library's history: when it was added and how often it was used.

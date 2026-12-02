@@ -1,4 +1,7 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { fixtureFiles } from './fixtures';
 
@@ -430,4 +433,48 @@ test('API keys: Custom access picks exact scopes', async ({ page }) => {
   await expect(page.getByTestId('new-key-value')).toBeVisible();
   const keys = (await (await page.request.get('/api/v1/keys')).json()).items as { name: string; scopes: string[] }[];
   expect(keys.find((k) => k.name === 'Tagger')?.scopes).toEqual(['read', 'tag']);
+});
+
+test('videos: added with sound, filtered in the Library, played with sound', async ({ page }) => {
+  await login(page);
+  // Next to Upload: what uploaded files become, remembered across reloads.
+  const kindSelect = page.getByTestId('upload-kind-select');
+  await expect(kindSelect).toHaveValue('gif');
+  await kindSelect.selectOption('video');
+  await page.reload();
+  await expect(page.getByTestId('upload-kind-select')).toHaveValue('video');
+  await page.getByTestId('upload-kind-select').selectOption('gif');
+
+  const clip = join(tmpdir(), `unigif-e2e-${port}`, 'clip.mp4');
+  const r = spawnSync('ffmpeg', [
+    '-v', 'error', '-y',
+    '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=10:duration=3',
+    '-f', 'lavfi', '-i', 'sine=duration=3',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', clip,
+  ]);
+  expect(r.status).toBe(0);
+  const res = await page.request.post('/api/v1/gifs?kind=video&tags=clip&wait=30', {
+    data: readFileSync(clip),
+    headers: { 'Content-Type': 'video/mp4', 'X-Unigif-Request': '1' },
+  });
+  expect(res.status()).toBe(201);
+  const video = await res.json();
+  expect([video.kind, video.has_audio]).toEqual(['video', true]);
+
+  await page.goto('/');
+  const show = page.getByTestId('library-kind');
+  await show.getByRole('button', { name: 'Videos' }).click();
+  const tile = page.getByRole('button', { name: 'Video tagged #clip' });
+  await expect(tile).toHaveCount(1);
+  await expect(page.getByTestId('video-badge')).toHaveText('0:03');
+  await show.getByRole('button', { name: 'GIFs' }).click();
+  await expect(tile).toHaveCount(0);
+  await show.getByRole('button', { name: 'All' }).click();
+  await expect(tile).toHaveCount(1);
+
+  await tile.click();
+  const player = page.getByTestId('video-player');
+  await expect(player).toBeVisible();
+  expect(await player.evaluate((v: HTMLVideoElement) => [v.muted, v.autoplay, v.loop])).toEqual([false, false, false]);
+  await expect(page.getByTestId('kind')).toHaveText('Video with sound');
 });

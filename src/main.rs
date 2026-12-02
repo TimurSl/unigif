@@ -60,6 +60,11 @@ enum Command {
         /// Turn the folder names above each file into hashtags.
         #[arg(long)]
         tags_from_folders: bool,
+        /// Add files as `gif` (silent, the default), `video` (keeps the sound)
+        /// or `auto` (a video when the file has sound). Ignored for archives,
+        /// which remember each item's kind.
+        #[arg(long, default_value = "gif", value_parser = ["gif", "video", "auto"])]
+        kind: String,
     },
 }
 
@@ -248,12 +253,20 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        Command::Import { dir, tags_from_folders } => {
+        Command::Import { dir, tags_from_folders, kind } => {
             // No crash recovery here: it wipes tmp/ and re-queues running jobs,
             // which would clobber a server running against the same data dir.
             let app = start(cfg, false).await?;
             let workers = worker::spawn(&app, app.cfg.media.concurrency);
-            let summary = import::run(&app, &import::Options { dir, tags_from_folders }).await?;
+            let summary = import::run(
+                &app,
+                &import::Options {
+                    dir,
+                    tags_from_folders,
+                    kind: unigif::media::KindChoice::parse(&kind).unwrap_or_default(),
+                },
+            )
+            .await?;
             for w in workers {
                 w.abort();
             }

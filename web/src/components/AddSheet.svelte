@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { toast } from '../lib/app.svelte';
+  import { app, setPref, toast } from '../lib/app.svelte';
+  import type { UploadKind } from '../lib/api';
   import { looksLikeUrl, uploadUrl } from '../lib/upload';
   import Sheet from './Sheet.svelte';
 
@@ -19,7 +20,20 @@
   }
 </script>
 
-<Sheet label="Add GIFs" {onclose}>
+<Sheet label="Add GIFs and videos" {onclose}>
+  <div class="kind" role="radiogroup" aria-label="Add as" data-testid="upload-kind">
+    {#each [['gif', 'GIF', 'Silent, loops'], ['video', 'Video', 'Keeps the sound'], ['auto', 'Auto', 'Video if it has sound']] as [value, label, hint] (value)}
+      <button
+        type="button"
+        role="radio"
+        aria-checked={app.prefs.upload_kind === value}
+        onclick={() => setPref('upload_kind', value as UploadKind)}
+      >
+        <span>{label}</span>
+        <small>{hint}</small>
+      </button>
+    {/each}
+  </div>
   <!-- The file input lives in App; opening its picker must happen inside this click. -->
   <button
     class="btn primary big"
@@ -42,6 +56,33 @@
 <style>
   .big {
     min-height: 48px;
+  }
+  .kind {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    overflow: hidden;
+  }
+  .kind button {
+    display: grid;
+    gap: 2px;
+    padding: 8px 6px;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    text-align: center;
+  }
+  .kind button + button {
+    border-left: 1px solid var(--border);
+  }
+  .kind button[aria-checked='true'] {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .kind small {
+    font-size: 12px;
+    color: var(--text-faint);
   }
   form {
     display: grid;

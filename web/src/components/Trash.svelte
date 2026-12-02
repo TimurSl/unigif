@@ -8,7 +8,7 @@
   import Grid from './Grid.svelte';
   import SelectionBar from './SelectionBar.svelte';
 
-  const feed = new Feed(() => ({ trash: true, sort: 'new' }));
+  const feed = new Feed(() => ({ trash: true, sort: 'new', kind: 'any' }));
   const selection = new Selection();
   // Everything in the trash can be picked; there is no other thing a click could mean here.
   selection.active = true;

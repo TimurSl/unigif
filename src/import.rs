@@ -25,6 +25,7 @@ pub struct Summary {
 pub struct Options {
     pub dir: PathBuf,
     pub tags_from_folders: bool,
+    pub kind: crate::media::KindChoice,
 }
 
 pub async fn run(app: &App, opts: &Options) -> Result<Summary> {
@@ -48,6 +49,7 @@ pub async fn run(app: &App, opts: &Options) -> Result<Summary> {
     for (i, path) in files.iter().enumerate() {
         let rel = path.strip_prefix(&opts.dir).unwrap_or(path);
         let mut req = AddRequest::new("import");
+        req.kind = opts.kind;
         if opts.tags_from_folders {
             req.tags = folder_tags(rel);
         }

@@ -896,6 +896,7 @@ Sizes are relative (S / M / L), not time estimates.
 | M6 ✅ | **NixOS**: module, hardening, nginx integration, backup timer, VM test, deployment guide | M | The VM test in 10.4 passes; the service runs on the VPS |
 | M7 ✅ | **Polish**: hashtag management (rename, merge), trash, batch select, co-occurrence suggestions, live updates over SSE, API key screen refinements | M | Renaming or merging a hashtag updates every GIF; a GIF added through the API appears in an open Unsorted tab without a reload |
 | M8 ✅ | **Completion**: the parts of sections 4 to 12 that M0 to M7 left out: `export` and `gc`, Empty trash, Clear cache, the Account screen, private media mode, original-size and description in the UI, usage pings, the scale test (full list in 13.2) | M | Every row of 13.2 is done or struck from the plan with a reason; section 9.6 matches the app screen for screen |
+| M9 ✅ | **Videos with sound**: a `kind` per item (`gif` / `video`, migration 0004), `kind=video|auto` on quick add, import and export, an AAC-keeping video pipeline with its own limits (`[video]` config), a silent short preview, WebM with Opus, `GET /gifs?kind=` defaulting to `gif`, Library filter and video tiles in the web UI | M | `tests/video.rs` and the e2e "videos" test pass; a GIF picker that sends no `kind` never lists a video |
 
 ### 13.1 Implementation notes (M0 to M7)
 

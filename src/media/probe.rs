@@ -9,7 +9,7 @@ use serde::Deserialize;
 use super::ffmpeg::Ffmpeg;
 use super::SourceKind;
 use crate::args;
-use crate::config::MediaConfig;
+use crate::config::{MediaConfig, VideoConfig};
 
 #[derive(Debug, Clone)]
 pub struct ProbeInfo {
@@ -22,6 +22,8 @@ pub struct ProbeInfo {
     pub duration_secs: f64,
     pub fps: f64,
     pub has_audio: bool,
+    /// Codec of the first audio stream, when there is one.
+    pub audio_codec: Option<String>,
 }
 
 impl ProbeInfo {
@@ -74,7 +76,8 @@ fn parse_rate(s: &str) -> Option<f64> {
 
 pub fn parse(json: &[u8]) -> Result<ProbeInfo> {
     let raw: Raw = serde_json::from_slice(json).context("parsing ffprobe output")?;
-    let has_audio = raw.streams.iter().any(|s| s.codec_type.as_deref() == Some("audio"));
+    let audio = raw.streams.iter().find(|s| s.codec_type.as_deref() == Some("audio"));
+    let has_audio = audio.is_some();
     let v = raw
         .streams
         .iter()
@@ -103,6 +106,7 @@ pub fn parse(json: &[u8]) -> Result<ProbeInfo> {
         duration_secs,
         fps,
         has_audio,
+        audio_codec: audio.and_then(|a| a.codec_name.clone()),
     })
 }
 
@@ -154,6 +158,17 @@ pub fn check_limits(info: &ProbeInfo, cfg: &MediaConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// [`check_limits`] for an item added as a video: the frame size limit is
+/// shared, length and frame count have the video limits.
+pub fn check_video_limits(info: &ProbeInfo, media: &MediaConfig, video: &VideoConfig) -> Result<(), String> {
+    let as_video = MediaConfig {
+        max_duration_secs: video.max_duration_secs,
+        max_frames: video.max_frames,
+        ..media.clone()
+    };
+    check_limits(info, &as_video)
+}
+
 /// Pixel formats that can carry transparency.
 pub fn pix_fmt_has_alpha(fmt: &str) -> bool {
     matches!(
@@ -196,7 +211,9 @@ mod tests {
     fn audio_is_detected() {
         let json = r#"{"streams":[{"codec_type":"video","codec_name":"h264","width":10,"height":10,
           "avg_frame_rate":"10/1"},{"codec_type":"audio","codec_name":"aac"}],"format":{}}"#;
-        assert!(parse(json.as_bytes()).unwrap().has_audio);
+        let i = parse(json.as_bytes()).unwrap();
+        assert!(i.has_audio);
+        assert_eq!(i.audio_codec.as_deref(), Some("aac"));
     }
 
     #[test]
@@ -218,6 +235,21 @@ mod tests {
         i.duration_secs = 10.0;
         i.frames = Some(3001);
         assert!(check_limits(&i, &cfg).unwrap_err().contains("frame"));
+    }
+
+    #[test]
+    fn videos_have_their_own_length_limits() {
+        let (media, video) = (MediaConfig::default(), VideoConfig::default());
+        let mut i = parse(GIF_JSON.as_bytes()).unwrap();
+        i.duration_secs = 120.0;
+        i.frames = Some(3600);
+        assert!(check_limits(&i, &media).is_err());
+        assert!(check_video_limits(&i, &media, &video).is_ok());
+        i.duration_secs = 601.0;
+        assert!(check_video_limits(&i, &media, &video).unwrap_err().contains("duration"));
+        i.duration_secs = 10.0;
+        i.width = 5000;
+        assert!(check_video_limits(&i, &media, &video).unwrap_err().contains("dimensions"));
     }
 
     #[test]

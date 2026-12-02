@@ -22,7 +22,12 @@ impl Report {
 const REQUIRED_ENCODERS: [(&str, &str); 2] =
     [("libx264", "full.mp4 and preview.mp4"), ("libwebp", "poster.webp")];
 /// Needed only for the on-demand variants; their absence is reported but not fatal.
-const OPTIONAL_ENCODERS: [(&str, &str); 2] = [("gif", "on-demand GIF"), ("libvpx-vp9", "on-demand WebM")];
+const OPTIONAL_ENCODERS: [(&str, &str); 4] = [
+    ("gif", "on-demand GIF"),
+    ("libvpx-vp9", "on-demand WebM"),
+    ("aac", "the sound of videos whose audio is not AAC already"),
+    ("libopus", "the sound of a video's on-demand WebM"),
+];
 
 /// An 8 x 8 lossless animated WebP with two different frames (red, then red
 /// with a blue corner), made once with `ffmpeg -c:v libwebp -lossless 1 -loop 0`.

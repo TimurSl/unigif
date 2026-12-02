@@ -99,6 +99,8 @@ pub struct AddFields {
     description: Option<String>,
     /// Seconds to wait for processing; capped at 60.
     wait: Option<u64>,
+    /// `gif` (default), `video` or `auto`.
+    kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,6 +111,15 @@ struct UrlBody {
     source_id: Option<String>,
     description: Option<String>,
     wait: Option<u64>,
+    kind: Option<String>,
+}
+
+fn parse_kind_choice(v: Option<&str>) -> Result<media::KindChoice, ApiError> {
+    match v.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(media::KindChoice::Gif),
+        Some(v) => media::KindChoice::parse(v)
+            .ok_or_else(|| ApiError::BadRequest("kind must be gif, video or auto".into())),
+    }
 }
 
 /// `POST /gifs`: raw body, multipart, or `{"url": …}`.
@@ -161,6 +172,7 @@ pub async fn quick_add(
                     "source_id" => fields.source_id = Some(text),
                     "description" => fields.description = Some(text),
                     "wait" => fields.wait = text.trim().parse().ok(),
+                    "kind" => fields.kind = Some(text),
                     _ => {}
                 }
             }
@@ -179,6 +191,7 @@ pub async fn quick_add(
         fields.source_id = body.source_id.or(fields.source_id);
         fields.description = body.description.or(fields.description);
         fields.wait = body.wait.or(fields.wait);
+        fields.kind = body.kind.or(fields.kind);
         if fields.source.is_none() {
             fields.source = Some("url".into());
         }
@@ -190,6 +203,7 @@ pub async fn quick_add(
 
     let default_source = if p.key_id().is_some() { "api" } else { "web" };
     let mut add = AddRequest::new(fields.source.as_deref().unwrap_or(default_source));
+    add.kind = parse_kind_choice(fields.kind.as_deref())?;
     add.tags = match tag_list {
         Some(t) => t,
         None => tags::parse_list(fields.tags.as_deref().unwrap_or(""))
@@ -277,9 +291,25 @@ pub async fn list(
     p.require(Scope::Read)?;
     let pairs: Vec<(String, String)> = serde_urlencoded::from_str(raw.as_deref().unwrap_or(""))
         .map_err(|e| ApiError::BadRequest(format!("invalid query: {e}")))?;
-    let mut params = ListParams { limit: 50, statuses: default_statuses(), ..Default::default() };
+    // Older clients list GIFs only and must not get videos in a GIF picker,
+    // so `kind` defaults to `gif`; `any` lists both.
+    let mut params = ListParams {
+        limit: 50,
+        statuses: default_statuses(),
+        kind: Some(media::Kind::Gif),
+        ..Default::default()
+    };
     for (k, v) in &pairs {
         match k.as_str() {
+            "kind" => {
+                params.kind = match v.as_str() {
+                    "any" => None,
+                    other => Some(
+                        media::Kind::parse(other)
+                            .ok_or_else(|| ApiError::BadRequest("kind must be gif, video or any".into()))?,
+                    ),
+                }
+            }
             "q" => apply_search(v, &mut params),
             "tag" => match tags::normalize(v) {
                 Ok(n) => params.tags.push(n),

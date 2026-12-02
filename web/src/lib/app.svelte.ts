@@ -1,4 +1,4 @@
-import { api, ApiError, setUnauthorizedHandler, type Me, type Stats, type Tag, type Gif } from './api';
+import { api, ApiError, setUnauthorizedHandler, type Me, type Stats, type Tag, type Gif, type Kind, type UploadKind } from './api';
 import { startLive, stopLive } from './live';
 import { navigate, route } from './router.svelte';
 
@@ -13,12 +13,16 @@ export interface Prefs {
   proceed_to_next: boolean;
   unsorted_sort: 'new' | 'old';
   library_sort: 'new' | 'used' | 'old';
+  /** Library filter: everything, GIFs only or videos only. */
+  library_kind: Kind | 'any';
+  /** What uploads become: silent GIFs, videos with sound, or decided by whether the file has sound. */
+  upload_kind: UploadKind;
 }
 
 const PREF_KEY = 'unigif.prefs';
 
 function loadLocalPrefs(): Prefs {
-  const base: Prefs = { proceed_to_next: true, unsorted_sort: 'new', library_sort: 'new' };
+  const base: Prefs = { proceed_to_next: true, unsorted_sort: 'new', library_sort: 'new', library_kind: 'any', upload_kind: 'gif' };
   try {
     return { ...base, ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') };
   } catch {
@@ -76,6 +80,8 @@ export async function boot() {
       if (typeof server.proceed_to_next === 'boolean') app.prefs.proceed_to_next = server.proceed_to_next;
       if (server.unsorted_sort === 'new' || server.unsorted_sort === 'old') app.prefs.unsorted_sort = server.unsorted_sort;
       if (server.library_sort === 'new' || server.library_sort === 'used' || server.library_sort === 'old') app.prefs.library_sort = server.library_sort;
+      if (server.library_kind === 'any' || server.library_kind === 'gif' || server.library_kind === 'video') app.prefs.library_kind = server.library_kind;
+      if (server.upload_kind === 'gif' || server.upload_kind === 'video' || server.upload_kind === 'auto') app.prefs.upload_kind = server.upload_kind;
     }
     if (route.view === 'login') navigate('/', { replace: true });
     void refreshStats();

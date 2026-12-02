@@ -8,9 +8,9 @@ use anyhow::{bail, Context, Result};
 
 use super::ffmpeg::{input, Ffmpeg};
 use super::probe::{self, pix_fmt_has_alpha, ProbeInfo};
-use super::{fit_height, fit_long_edge, SourceKind};
+use super::{fit_height, fit_long_edge, Kind, SourceKind};
 use crate::args;
-use crate::config::MediaConfig;
+use crate::config::{MediaConfig, VideoConfig};
 
 /// Files and metadata produced for one GIF. All files live in `dir`.
 #[derive(Debug)]
@@ -27,6 +27,8 @@ pub struct Encoded {
     pub phash: i64,
     /// `true` when `full.mp4` is a lossless remux of the source.
     pub remuxed: bool,
+    /// `full.mp4` carries a sound track (only ever for videos).
+    pub has_audio: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -93,6 +95,21 @@ pub async fn detect_alpha(ff: &Ffmpeg, src: &Path, kind: SourceKind, info: &Prob
 pub async fn process(
     ff: &Ffmpeg,
     cfg: &MediaConfig,
+    video: &VideoConfig,
+    item: Kind,
+    src: &Path,
+    kind: SourceKind,
+    out_dir: &Path,
+) -> Result<Encoded> {
+    match item {
+        Kind::Gif => process_gif(ff, cfg, src, kind, out_dir).await,
+        Kind::Video => process_video(ff, cfg, video, src, kind, out_dir).await,
+    }
+}
+
+async fn process_gif(
+    ff: &Ffmpeg,
+    cfg: &MediaConfig,
     src: &Path,
     kind: SourceKind,
     out_dir: &Path,
@@ -112,12 +129,127 @@ pub async fn process(
         }
     }
 
-    let full_info = verify_full(ff, &full_path).await?;
+    let full_info = verify_full(ff, &full_path, false).await?;
+    finish(ff, cfg, out_dir, full_info, has_alpha, remuxed, None, timeout).await
+}
+
+/// A video keeps its sound. The video stream is copied when it already fits
+/// (H.264, yuv420p, within the size and frame-rate limits), AAC audio is
+/// copied, anything else is re-encoded. Transparency is not kept.
+async fn process_video(
+    ff: &Ffmpeg,
+    cfg: &MediaConfig,
+    video: &VideoConfig,
+    src: &Path,
+    kind: SourceKind,
+    out_dir: &Path,
+) -> Result<Encoded> {
+    let timeout = Duration::from_secs(cfg.transcode_timeout_secs);
+    let info = probe::probe_source(ff, src, kind).await.context("probing source")?;
+    let full_path = out_dir.join("full.mp4");
+    let plan = VideoPlan::of(&info, video);
+    encode_video(ff, cfg, video, src, kind, &info, plan, &full_path, timeout)
+        .await
+        .context("encoding video")?;
+    let full_info = verify_full(ff, &full_path, true).await?;
+    let remuxed = plan.copy_video && plan.copy_audio;
+    finish(ff, cfg, out_dir, full_info, false, remuxed, Some(video.preview_secs), timeout).await
+}
+
+/// Which streams of a video source can be copied into `full.mp4` as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoPlan {
+    pub copy_video: bool,
+    /// Also true when there is no audio at all (nothing to encode).
+    pub copy_audio: bool,
+}
+
+impl VideoPlan {
+    pub fn of(info: &ProbeInfo, video: &VideoConfig) -> Self {
+        let copy_video = info.codec == "h264"
+            && info.pix_fmt == "yuv420p"
+            && info.width % 2 == 0
+            && info.height % 2 == 0
+            && info.width.max(info.height) <= video.long_edge
+            && info.fps <= video.max_fps as f64 + 0.5;
+        let copy_audio = !info.has_audio || info.audio_codec.as_deref() == Some("aac");
+        Self { copy_video, copy_audio }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn encode_video(
+    ff: &Ffmpeg,
+    cfg: &MediaConfig,
+    video: &VideoConfig,
+    src: &Path,
+    kind: SourceKind,
+    info: &ProbeInfo,
+    plan: VideoPlan,
+    out: &Path,
+    timeout: Duration,
+) -> Result<()> {
+    let mut a = input(src, kind.demuxer());
+    // First video stream (not cover art) and, when there is one, the first audio stream.
+    a.extend(args!["-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-map_metadata", "-1"]);
+    if plan.copy_video {
+        a.extend(args!["-c:v", "copy"]);
+    } else {
+        let (w, h) = fit_long_edge(info.width, info.height, video.long_edge);
+        let mut vf = format!("scale={w}:{h}:flags=lanczos");
+        if info.fps > video.max_fps as f64 + 0.5 {
+            vf.push_str(&format!(",fps={}", video.max_fps));
+        }
+        vf.push_str(",format=yuv420p");
+        a.extend(args![
+            "-vf",
+            vf,
+            "-fps_mode",
+            "vfr",
+            "-c:v",
+            "libx264",
+            "-preset",
+            &cfg.preset,
+            "-crf",
+            video.crf.to_string(),
+            "-profile:v",
+            "high",
+            "-pix_fmt",
+            "yuv420p"
+        ]);
+    }
+    if plan.copy_audio {
+        a.extend(args!["-c:a", "copy"]);
+    } else {
+        a.extend(args!["-c:a", "aac", "-b:a", format!("{}k", video.audio_bitrate_kbps), "-ac", "2"]);
+    }
+    a.extend(args!["-movflags", "+faststart", "-f", "mp4", out]);
+    ff.run(a, timeout).await?;
+    Ok(())
+}
+
+/// Preview, poster and placeholders from a verified `full.mp4`.
+/// `preview_secs` cuts the preview short (videos); `None` keeps all of it.
+#[allow(clippy::too_many_arguments)]
+async fn finish(
+    ff: &Ffmpeg,
+    cfg: &MediaConfig,
+    out_dir: &Path,
+    full_info: ProbeInfo,
+    has_alpha: bool,
+    remuxed: bool,
+    preview_secs: Option<u32>,
+    timeout: Duration,
+) -> Result<Encoded> {
+    let full_path = out_dir.join("full.mp4");
     let (pw, ph) = fit_height(full_info.width, full_info.height, cfg.preview_height);
 
     let preview_path = out_dir.join("preview.mp4");
     let mut a = args!["-an"];
     a.extend(input(&full_path, None));
+    if let Some(secs) = preview_secs {
+        a.extend(args!["-t", secs.to_string()]);
+    }
     a.extend(args![
         "-c:v",
         "libx264",
@@ -163,6 +295,7 @@ pub async fn process(
         thumbhash,
         phash,
         remuxed,
+        has_audio: full_info.has_audio,
     })
 }
 
@@ -179,7 +312,7 @@ async fn keep_smaller_copy(
     let copy = full.with_file_name("full.copy.mp4");
     let kept = async {
         remux(ff, src, kind, &copy, timeout).await?;
-        verify_full(ff, &copy).await?;
+        verify_full(ff, &copy, false).await?;
         let (enc, cp) = (std::fs::metadata(full)?.len(), std::fs::metadata(&copy)?.len());
         if cp < enc {
             tokio::fs::rename(&copy, full).await?;
@@ -259,14 +392,18 @@ async fn encode_full(
     Ok(())
 }
 
-/// Check the encoded `full.mp4` is what we promise to serve.
-async fn verify_full(ff: &Ffmpeg, path: &Path) -> Result<ProbeInfo> {
+/// Check the encoded `full.mp4` is what we promise to serve: H.264 and, for
+/// a video, AAC sound if any; a GIF never has sound.
+async fn verify_full(ff: &Ffmpeg, path: &Path, audio_allowed: bool) -> Result<ProbeInfo> {
     let info = probe::probe(ff, path, Some("mov")).await.context("probing output")?;
     if info.codec != "h264" || info.pix_fmt != "yuv420p" {
         bail!("output is {}/{}, expected h264/yuv420p", info.codec, info.pix_fmt);
     }
-    if info.has_audio {
+    if info.has_audio && !audio_allowed {
         bail!("output unexpectedly has an audio stream");
+    }
+    if info.has_audio && info.audio_codec.as_deref() != Some("aac") {
+        bail!("output audio is {:?}, expected aac", info.audio_codec);
     }
     if info.width % 2 != 0 || info.height % 2 != 0 {
         bail!("output has odd dimensions {}x{}", info.width, info.height);
@@ -376,6 +513,7 @@ mod tests {
             duration_secs: 2.0,
             fps: 15.0,
             has_audio: false,
+            audio_codec: None,
         }
     }
 
@@ -397,6 +535,28 @@ mod tests {
         let mut p10 = h264(480, 270);
         p10.pix_fmt = "yuv420p10le".into();
         assert!(!can_remux(&p10, &cfg));
+    }
+
+    #[test]
+    fn video_plans() {
+        let v = VideoConfig::default();
+        let mut i = h264(1280, 720);
+        assert_eq!(VideoPlan::of(&i, &v), VideoPlan { copy_video: true, copy_audio: true });
+        i.has_audio = true;
+        i.audio_codec = Some("aac".into());
+        assert!(VideoPlan::of(&i, &v).copy_audio);
+        i.audio_codec = Some("opus".into());
+        assert!(!VideoPlan::of(&i, &v).copy_audio);
+        assert!(VideoPlan::of(&i, &v).copy_video);
+        i.width = 1920;
+        i.height = 1080;
+        assert!(!VideoPlan::of(&i, &v).copy_video, "too large");
+        let mut fast = h264(640, 360);
+        fast.fps = 120.0;
+        assert!(!VideoPlan::of(&fast, &v).copy_video);
+        let mut vp9 = h264(640, 360);
+        vp9.codec = "vp9".into();
+        assert!(!VideoPlan::of(&vp9, &v).copy_video);
     }
 
     #[test]

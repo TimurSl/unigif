@@ -7,6 +7,7 @@ function isAnimation(f: File): boolean {
 
 async function run(jobs: (() => Promise<Gif>)[]) {
   let added = 0;
+  let videos = 0;
   let dupes = 0;
   let failed = 0;
   app.upload = { done: 0, total: jobs.length };
@@ -17,6 +18,7 @@ async function run(jobs: (() => Promise<Gif>)[]) {
       try {
         const gif = await job();
         if (gif.duplicate) dupes++;
+        else if (gif.kind === 'video') videos++;
         else added++;
         emitGif('added', gif);
       } catch (e) {
@@ -31,6 +33,7 @@ async function run(jobs: (() => Promise<Gif>)[]) {
   void refreshStats();
   const parts: string[] = [];
   if (added) parts.push(added === 1 ? 'Added 1 GIF' : `Added ${added} GIFs`);
+  if (videos) parts.push(videos === 1 ? 'Added 1 video' : `Added ${videos} videos`);
   if (dupes) parts.push(dupes === 1 ? '1 was already in your library' : `${dupes} were already in your library`);
   if (parts.length && !failed) toast(parts.join(' · '));
 }
@@ -38,17 +41,18 @@ async function run(jobs: (() => Promise<Gif>)[]) {
 export function uploadFiles(files: File[]) {
   const usable = files.filter(isAnimation);
   if (usable.length < files.length) toast('Some files were skipped: only GIFs, images and videos can be added.', { kind: 'error' });
-  if (usable.length) void run(usable.map((f) => () => api.upload(f, f.type)));
+  if (usable.length) void run(usable.map((f) => () => api.upload(f, f.type, app.prefs.upload_kind)));
 }
 
 export function uploadUrl(url: string) {
-  void run([() => api.addUrl(url)]);
+  void run([() => api.addUrl(url, app.prefs.upload_kind)]);
 }
 
 /** Content shared into the app: files and links in one run, one progress indicator. */
 export function uploadShared(files: File[], urls: string[]) {
   const usable = files.filter(isAnimation);
-  const jobs = [...usable.map((f) => () => api.upload(f, f.type)), ...urls.map((u) => () => api.addUrl(u))];
+  const kind = app.prefs.upload_kind;
+  const jobs = [...usable.map((f) => () => api.upload(f, f.type, kind)), ...urls.map((u) => () => api.addUrl(u, kind))];
   if (jobs.length) void run(jobs);
   else toast('Nothing to add: only GIFs, images, videos and links can be shared here.', { kind: 'error' });
 }

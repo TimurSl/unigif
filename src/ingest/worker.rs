@@ -179,7 +179,8 @@ async fn transcode_job(app: &App, id: &str) -> Result<()> {
     let _ = tokio::fs::remove_dir_all(&out).await;
     tokio::fs::create_dir_all(&out).await?;
 
-    let enc = transcode::process(&app.ff, &app.cfg.media, &src, kind, &out).await?;
+    let enc =
+        transcode::process(&app.ff, &app.cfg.media, &app.cfg.video, row.kind(), &src, kind, &out).await?;
     finalize(app, id, kind, &src, enc).await
 }
 
@@ -214,7 +215,7 @@ async fn finalize(app: &App, id: &str, kind: SourceKind, src: &std::path::Path, 
     let mut tx = crate::db::begin_write(&app.db).await?;
     sqlx::query(
         "UPDATE gifs SET status = 'ready', width = ?, height = ?, duration_ms = ?, has_alpha = ?,
-                original_kept = ?, bytes_stored = ?, thumbhash = ?, phash = ? WHERE id = ?",
+                original_kept = ?, bytes_stored = ?, thumbhash = ?, phash = ?, has_audio = ? WHERE id = ?",
     )
     .bind(enc.width as i64)
     .bind(enc.height as i64)
@@ -224,6 +225,7 @@ async fn finalize(app: &App, id: &str, kind: SourceKind, src: &std::path::Path, 
     .bind(stored as i64)
     .bind(&enc.thumbhash)
     .bind(enc.phash)
+    .bind(enc.has_audio as i64)
     .bind(id)
     .execute(&mut *tx)
     .await?;

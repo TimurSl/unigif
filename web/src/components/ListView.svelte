@@ -29,8 +29,8 @@
 
   const feed = new Feed(() =>
     view === 'unsorted'
-      ? { unsorted: true, sort: app.prefs.unsorted_sort }
-      : { q: query || undefined, sort: app.prefs.library_sort },
+      ? { unsorted: true, sort: app.prefs.unsorted_sort, kind: 'any' }
+      : { q: query || undefined, sort: app.prefs.library_sort, kind: app.prefs.library_kind },
   );
 
   const selectedGifs = $derived(feed.items.filter((g) => selection.has(g.id)));
@@ -38,7 +38,7 @@
   let lastKey = '';
   let debounce: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    const key = `${view}|${view === 'unsorted' ? app.prefs.unsorted_sort : `${app.prefs.library_sort}|${query}`}`;
+    const key = `${view}|${view === 'unsorted' ? app.prefs.unsorted_sort : `${app.prefs.library_sort}|${app.prefs.library_kind}|${query}`}`;
     if (key === lastKey) return;
     const first = lastKey === '';
     lastKey = key;
@@ -85,6 +85,7 @@
    */
   function belongs(g: Gif): boolean | null {
     if (view === 'unsorted') return g.tags.length === 0;
+    if (app.prefs.library_kind !== 'any' && g.kind !== app.prefs.library_kind) return false;
     if (!matchesChips(g)) return false;
     return draft.trim() === '' ? true : null;
   }
@@ -210,6 +211,18 @@
       onclick={() => (selection.active ? selection.stop() : selection.start())}
     >{selection.active ? 'Done' : 'Select'}</button>
     <button class="btn upload" type="button" onclick={onupload}>Upload</button>
+    <select
+      class="upload upload-kind"
+      aria-label="Add uploads as"
+      title="What uploaded files become"
+      data-testid="upload-kind-select"
+      value={app.prefs.upload_kind}
+      onchange={(e) => setPref('upload_kind', e.currentTarget.value as 'gif' | 'video' | 'auto')}
+    >
+      <option value="gif">as GIF</option>
+      <option value="video">as video (sound)</option>
+      <option value="auto">auto</option>
+    </select>
   </div>
 
   {#if view === 'library'}
@@ -221,6 +234,15 @@
             type="button"
             aria-pressed={app.prefs.library_sort === value}
             onclick={() => setPref('library_sort', value as 'new' | 'used' | 'old')}>{label}</button
+          >
+        {/each}
+      </div>
+      <div class="sort" role="group" aria-label="Show" data-testid="library-kind">
+        {#each [['any', 'All'], ['gif', 'GIFs'], ['video', 'Videos']] as [value, label] (value)}
+          <button
+            type="button"
+            aria-pressed={app.prefs.library_kind === value}
+            onclick={() => setPref('library_kind', value as 'any' | 'gif' | 'video')}>{label}</button
           >
         {/each}
       </div>
@@ -307,6 +329,15 @@
     gap: 12px;
     align-items: center;
     padding: 12px 16px;
+  }
+  .upload-kind {
+    min-height: 36px;
+    margin-left: -6px;
+    padding: 0 6px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    color: var(--text-muted);
   }
   .sub {
     display: flex;

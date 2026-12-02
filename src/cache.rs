@@ -92,7 +92,13 @@ async fn generate(app: &App, row: &GifRow, variant: Variant) -> Result<()> {
     let _ = tokio::fs::remove_file(&part).await;
 
     let (src_path, demuxer, is_original) = pick_source(app, row, variant);
-    let src = Source { path: &src_path, demuxer, is_original };
+    let src = Source {
+        path: &src_path,
+        demuxer,
+        is_original,
+        video: row.kind() == crate::media::Kind::Video,
+        has_audio: row.has_audio != 0 && !is_original,
+    };
     let result = async {
         convert::convert(&app.ff, &app.cfg.media, variant, src, row.has_alpha != 0, &part).await?;
         tokio::fs::rename(&part, &final_path).await.context("moving the conversion into the cache")?;

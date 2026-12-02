@@ -129,6 +129,15 @@ async fn responses_match_their_schemas() {
     }
     let (_, g) = h.call("GET", &format!("/api/v1/gifs/{id}"), None).await;
     validate("Gif", &g);
+    let clip = video_with_sound(h.dir.path(), "clip.mp4", "160x120", 2, "aac", 1);
+    let (s, video) = h.add("?kind=video&wait=60", clip).await;
+    assert_eq!(s, StatusCode::CREATED);
+    validate("Gif", &video);
+    for uri in ["/api/v1/gifs?kind=video", "/api/v1/gifs?kind=any"] {
+        let (s, v) = h.call("GET", uri, None).await;
+        assert_eq!(s, StatusCode::OK, "{uri}");
+        validate("GifPage", &v);
+    }
     let (_, g) = h.call("PATCH", &format!("/api/v1/gifs/{id}"), Some(json!({"description": "d"}))).await;
     validate("Gif", &g);
     let (_, g) = h.call("POST", &format!("/api/v1/gifs/{id}/tags"), Some(json!({"add": ["x"]}))).await;
