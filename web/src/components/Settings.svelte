@@ -161,6 +161,7 @@
     <h2>Manage</h2>
     <ul class="links">
       <li><a href="/tags" onclick={(e) => linkClick(e, '/tags')}>Hashtags</a><span>Rename, merge or remove</span></li>
+      <li><a href="/duplicates" onclick={(e) => linkClick(e, '/duplicates')}>Duplicates</a><span>Find and remove copies</span></li>
       <li><a href="/trash" onclick={(e) => linkClick(e, '/trash')}>Trash</a><span>{app.stats?.trash ?? 0} deleted GIFs</span></li>
       <li><a href="/keys" onclick={(e) => linkClick(e, '/keys')}>API keys</a><span>Let other apps and people in</span></li>
     </ul>

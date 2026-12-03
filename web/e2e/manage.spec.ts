@@ -478,3 +478,51 @@ test('videos: added with sound, filtered in the Library, played with sound', asy
   expect(await player.evaluate((v: HTMLVideoElement) => [v.muted, v.autoplay, v.loop])).toEqual([false, false, false]);
   await expect(page.getByTestId('kind')).toHaveText('Video with sound');
 });
+
+test('duplicates: copies are found, the later or untagged ones ticked, and trashed', async ({ page }) => {
+  await login(page);
+  // One clip, then a larger re-encode of it: the original goes in first without hashtags, the copy later with one.
+  const dir = join(tmpdir(), `unigif-e2e-${port}`);
+  const original = join(dir, 'dupe-a.gif');
+  const copy = join(dir, 'dupe-b.gif');
+  for (const args of [
+    ['-f', 'lavfi', '-i', 'mandelbrot=size=120x90:rate=10,trim=duration=1.5', original],
+    ['-i', original, '-vf', 'scale=180:135', copy],
+  ]) {
+    expect(spawnSync('ffmpeg', ['-v', 'error', '-y', ...args]).status).toBe(0);
+  }
+  const add = async (file: string, tags: string) => {
+    const res = await page.request.post(`/api/v1/gifs?wait=30&tags=${tags}`, {
+      data: readFileSync(file),
+      headers: { 'Content-Type': 'image/gif', 'X-Unigif-Request': '1' },
+    });
+    expect(res.status()).toBe(201);
+    return (await res.json()) as GifJson;
+  };
+  const first = await add(original, '');
+  await add(copy, 'keeper');
+
+  await page.goto('/duplicates');
+  const group = page.getByTestId('duplicate-group').filter({ hasText: '#keeper' });
+  await expect(group).toHaveCount(1);
+  // The tagged copy is kept even though it came later; the untagged original is ticked.
+  const kept = group.getByRole('button', { name: 'GIF tagged #keeper' });
+  const dupe = group.getByRole('button', { name: 'GIF without hashtags' });
+  await expect(kept).toHaveAttribute('aria-pressed', 'false');
+  await expect(dupe).toHaveAttribute('aria-pressed', 'true');
+  await expect(group.locator('figure').first()).toContainText('Keep');
+
+  // Untick everything, then "Select all duplicates" brings the suggestion back.
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dupe).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Select all duplicates' }).click();
+  await expect(dupe).toHaveAttribute('aria-pressed', 'true');
+
+  // Trash only this group's copy.
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await dupe.click();
+  await page.getByRole('button', { name: 'Move 1 to trash' }).click();
+  await expect(page.getByText('1 copy moved to trash')).toBeVisible();
+  await expect(group).toHaveCount(0);
+  expect((await page.request.get(`/api/v1/gifs/${first.id}`)).status()).toBe(404);
+});

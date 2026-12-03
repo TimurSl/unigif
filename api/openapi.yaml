@@ -262,6 +262,31 @@ paths:
         "400": {$ref: '#/components/responses/Problem'}
         "401": {$ref: '#/components/responses/Problem'}
         "403": {$ref: '#/components/responses/Problem'}
+  /gifs/duplicates:
+    get:
+      tags: [gifs]
+      summary: Groups of GIFs that look the same
+      description: |
+        Exact copies are refused at upload; this finds the same clip stored more than once in another
+        encoding, size or format. Two items match when their posters' dHashes are at most `distance`
+        bits apart and they have the same kind, about the same shape and about the same length. Nearly
+        flat posters (a black frame) are left out. In each group `keep` is the item with hashtags, then
+        the earliest upload; `duplicates` are the later uploads and the untagged copies, ready for
+        `POST /gifs/batch` with `trash`. Groups come newest first.
+      x-scope: read
+      parameters:
+        - {name: kind, in: query, schema: {type: string, enum: [gif, video, any], default: any}}
+        - {name: distance, in: query, schema: {type: integer, minimum: 0, maximum: 12, default: 4}}
+        - {name: limit, in: query, description: Most groups returned, schema: {type: integer, minimum: 1, maximum: 1000, default: 200}}
+      responses:
+        "200":
+          description: The groups
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Duplicates'}
+        "400": {$ref: '#/components/responses/Problem'}
+        "401": {$ref: '#/components/responses/Problem'}
+        "403": {$ref: '#/components/responses/Problem'}
   /gifs/trash/empty:
     post:
       tags: [gifs]
@@ -962,6 +987,25 @@ components:
       properties:
         updated: {type: integer}
         not_found: {type: array, items: {type: string}}
+    DuplicateGroup:
+      type: object
+      required: [keep, duplicates]
+      properties:
+        keep: {$ref: '#/components/schemas/Gif'}
+        duplicates:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/Gif'}
+          description: Oldest first
+    Duplicates:
+      type: object
+      required: [groups, total_groups, total_duplicates]
+      properties:
+        groups:
+          type: array
+          items: {$ref: '#/components/schemas/DuplicateGroup'}
+        total_groups: {type: integer, description: All groups found, also those past `limit`}
+        total_duplicates: {type: integer, description: Duplicates in all groups found}
     UnsortedNext:
       type: object
       required: [item, remaining, total]

@@ -6,6 +6,7 @@
   import { looksLikeUrl, uploadFiles, uploadShared, uploadUrl } from './lib/upload';
   import AddSheet from './components/AddSheet.svelte';
   import Detail from './components/Detail.svelte';
+  import Duplicates from './components/Duplicates.svelte';
   import Hashtags from './components/Hashtags.svelte';
   import Keys from './components/Keys.svelte';
   import ListView from './components/ListView.svelte';
@@ -101,6 +102,8 @@
         <Hashtags />
       {:else if route.view === 'trash'}
         <Trash />
+      {:else if route.view === 'duplicates'}
+        <Duplicates />
       {:else if route.view === 'keys'}
         <Keys />
       {:else if route.view === 'search'}

@@ -56,6 +56,10 @@
     </ul>
   {/if}
   <div class="foot">
+    <a class="tab dupes-tab" href="/duplicates" class:current={route.view === 'duplicates'} onclick={(e) => linkClick(e, '/duplicates')}>
+      <svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></svg>
+      <span>Duplicates</span>
+    </a>
     <a class="tab trash-tab" href="/trash" class:current={route.view === 'trash'} onclick={(e) => linkClick(e, '/trash')}>
       <svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3" /></svg>
       <span>Trash</span>
@@ -232,7 +236,8 @@
       margin: 0;
       flex: 1;
     }
-    .trash-tab {
+    .trash-tab,
+    .dupes-tab {
       display: none;
     }
     .phone-only {
