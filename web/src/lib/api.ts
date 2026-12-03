@@ -138,7 +138,7 @@ export interface ApiKey {
   revoked_at: string | null;
 }
 
-export type KeyPreset = 'read_only' | 'uploader' | 'picker' | 'full';
+export type KeyPreset = 'read_only' | 'uploader' | 'picker' | 'tagger' | 'full';
 
 export interface Page<T> {
   items: T[];

@@ -19,6 +19,7 @@ mod extract;
 pub mod files;
 mod gifs;
 mod keys;
+mod mcp;
 mod misc;
 mod search;
 mod session;
@@ -49,6 +50,8 @@ fn cors(app: &App) -> CorsLayer {
             header::CONTENT_TYPE,
             HeaderName::from_static("x-api-key"),
             HeaderName::from_static("x-unigif-request"),
+            HeaderName::from_static("mcp-protocol-version"),
+            HeaderName::from_static("mcp-session-id"),
         ])
         .expose_headers([
             header::LOCATION,
@@ -93,6 +96,7 @@ pub fn router(app: App) -> Router {
         .route("/cache", delete(misc::clear_cache))
         .route("/events", get(misc::events))
         .route("/openapi.json", get(misc::openapi_json))
+        .route("/mcp", post(mcp::post))
         .fallback(|| async { ApiError::NotFound("no such endpoint") })
         .layer(from_fn_with_state(app.clone(), auth::middleware))
         .layer(cors(&app));

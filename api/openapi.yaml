@@ -539,7 +539,7 @@ paths:
       tags: [keys]
       summary: Create an API key
       description: |
-        Send `preset` (`read_only`, `uploader`, `picker`, `full`) or `scopes`. The full key is in the
+        Send `preset` (`read_only`, `uploader`, `picker`, `tagger`, `full`) or `scopes`. The full key is in the
         response once and is never shown again.
       x-scope: admin
       requestBody:
@@ -698,6 +698,40 @@ paths:
               schema: {type: string}
         "401": {$ref: '#/components/responses/Problem'}
         "403": {$ref: '#/components/responses/Problem'}
+  /mcp:
+    post:
+      tags: [system]
+      summary: Model Context Protocol server, for AI assistants that tag
+      description: |
+        A stateless MCP server on the Streamable HTTP transport: each JSON-RPC message (or batch) is one POST, answered
+        with `application/json`; there is no event stream (`GET` is 405) and no session id. Authenticate with an API
+        key as for the rest of the API; the `tagger` preset (`read tag`) suits it. Methods: `initialize`, `ping`,
+        `tools/list`, `tools/call`. Tools, each offered only to a key with its scope: `list_items` (read; list or
+        search, `unsorted: true` for items without hashtags), `view_item` (read; an animation or video as 10 JPEG
+        frames at 10 %, 20 %, … 100 % of its length, a still image as 1), `list_tags` (read) and `tag_item` (tag;
+        add, remove or set hashtags and the description). Hidden hashtags and rate limits apply as usual.
+        See `docs/mcp.md` for client set-up.
+      x-scope: any
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: [object, array], description: A JSON-RPC 2.0 message or a batch of them}
+      responses:
+        "200":
+          description: The JSON-RPC response (or, for a batch, the list of responses)
+          content:
+            application/json:
+              schema: {type: [object, array]}
+        "202": {description: Only notifications were sent; there is nothing to answer}
+        "400":
+          description: The body is not JSON, or not a JSON-RPC request (a JSON-RPC error object)
+          content:
+            application/json:
+              schema: {type: object}
+        "401": {$ref: '#/components/responses/Problem'}
+        "403": {$ref: '#/components/responses/Problem'}
+        "429": {$ref: '#/components/responses/Problem'}
   /openapi.json:
     get:
       tags: [system]
@@ -1069,7 +1103,7 @@ components:
       required: [name]
       properties:
         name: {type: string, minLength: 1, maxLength: 100}
-        preset: {type: string, enum: [read_only, uploader, picker, full]}
+        preset: {type: string, enum: [read_only, uploader, picker, tagger, full]}
         scopes: {type: array, items: {$ref: '#/components/schemas/Scope'}}
         deny_tags: {type: array, items: {type: string}, description: GIFs carrying any of these are invisible to the key}
         rate_limit: {type: [integer, "null"], minimum: 1, description: Requests per minute, replacing the defaults}
@@ -1079,7 +1113,7 @@ components:
       type: object
       properties:
         name: {type: string}
-        preset: {type: string, enum: [read_only, uploader, picker, full]}
+        preset: {type: string, enum: [read_only, uploader, picker, tagger, full]}
         scopes: {type: array, items: {$ref: '#/components/schemas/Scope'}}
         deny_tags: {type: array, items: {type: string}}
         rate_limit: {type: [integer, "null"]}

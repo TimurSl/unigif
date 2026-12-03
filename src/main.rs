@@ -94,7 +94,7 @@ enum KeyCommand {
         /// Scopes, space or comma separated: read upload tag delete admin.
         #[arg(long, conflicts_with = "preset")]
         scopes: Option<String>,
-        /// read_only, uploader, picker or full.
+        /// read_only, uploader, picker, tagger or full.
         #[arg(long)]
         preset: Option<String>,
         /// Hashtags whose GIFs the key can never see.
@@ -179,7 +179,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     let scopes = match (scopes, preset) {
                         (Some(s), None) => Scopes::parse_list(&s).map_err(anyhow::Error::msg)?,
                         (None, Some(p)) => Scopes::preset(&p)
-                            .context("preset must be read_only, uploader, picker or full")?,
+                            .context("preset must be read_only, uploader, picker, tagger or full")?,
                         _ => anyhow::bail!("give --scopes or --preset"),
                     };
                     let owner = users::first(&app.db)

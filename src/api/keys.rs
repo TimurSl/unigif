@@ -70,7 +70,7 @@ pub async fn list(
 #[derive(Deserialize)]
 pub struct CreateBody {
     name: String,
-    /// `read_only`, `uploader`, `picker` or `full`.
+    /// `read_only`, `uploader`, `picker`, `tagger` or `full`.
     preset: Option<String>,
     scopes: Option<Vec<String>>,
     #[serde(default)]
@@ -85,8 +85,9 @@ fn parse_scopes(preset: Option<&str>, scopes: Option<&[String]>) -> Result<Scope
     match (preset, scopes) {
         (Some(_), Some(_)) => Err(ApiError::BadRequest("send either preset or scopes, not both".into())),
         (None, None) => Err(ApiError::BadRequest("send a preset or a list of scopes".into())),
-        (Some(p), None) => Scopes::preset(p)
-            .ok_or_else(|| ApiError::BadRequest("preset must be read_only, uploader, picker or full".into())),
+        (Some(p), None) => Scopes::preset(p).ok_or_else(|| {
+            ApiError::BadRequest("preset must be read_only, uploader, picker, tagger or full".into())
+        }),
         (None, Some(s)) => Scopes::parse_list(&s.join(" ")).map_err(ApiError::BadRequest),
     }
 }
