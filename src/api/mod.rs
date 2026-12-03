@@ -73,6 +73,7 @@ pub fn router(app: App) -> Router {
         .route("/gifs", get(gifs::list).post(gifs::quick_add).layer(DefaultBodyLimit::max(upload_limit)))
         .route("/gifs/unsorted/next", get(gifs::unsorted_next))
         .route("/gifs/batch", post(gifs::batch))
+        .route("/gifs/duplicates", get(gifs::duplicates))
         .route("/gifs/trash/empty", post(gifs::empty_trash))
         .route("/gifs/{id}", get(gifs::get).patch(gifs::patch).delete(gifs::trash))
         .route("/gifs/{id}/tags", post(gifs::edit_tags))

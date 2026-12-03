@@ -54,6 +54,19 @@ export interface Gif {
   duplicate?: boolean;
 }
 
+/** Items that look the same: `keep` has hashtags or came first; `duplicates` are later or untagged copies. */
+export interface DuplicateGroup {
+  keep: Gif;
+  duplicates: Gif[];
+}
+
+export interface Duplicates {
+  groups: DuplicateGroup[];
+  /** Also the groups past `limit`. */
+  total_groups: number;
+  total_duplicates: number;
+}
+
 export interface Tag {
   name: string;
   gif_count: number;
@@ -232,6 +245,9 @@ export const api = {
   emptyTrash: () => request<{ purged: number }>('POST', '/gifs/trash/empty'),
   /** Drop every cached GIF/WebM/WebP conversion (admin). */
   clearCache: () => request<{ files: number; bytes: number }>('DELETE', '/cache'),
+  /** Near-duplicates, grouped. `distance` is how many of the 64 poster-hash bits may differ (0 to 12). */
+  duplicates: (p: { kind?: Kind | 'any'; distance?: number; limit?: number } = {}) =>
+    request<Duplicates>('GET', `/gifs/duplicates${qs({ ...p })}`),
   /** All or nothing, at most 500 ids. */
   batch: (ids: string[], change: { add?: string[]; remove?: string[]; trash?: boolean }) =>
     request<{ updated: number; not_found: string[] }>('POST', '/gifs/batch', { body: { ids, ...change } }),

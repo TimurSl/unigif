@@ -580,6 +580,74 @@ pub async fn use_gif(
 }
 
 // ---------------------------------------------------------------------------
+// Near-duplicates
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct DuplicatesQuery {
+    /// `gif`, `video` or `any` (default).
+    kind: Option<String>,
+    /// Largest Hamming distance between two posters' dHashes.
+    distance: Option<u32>,
+    /// Most groups returned (default 200, at most 1000).
+    limit: Option<usize>,
+}
+
+/// `GET /gifs/duplicates`: groups of GIFs that look the same. In each group
+/// `keep` is the one with hashtags, then the earliest upload; `duplicates`
+/// are the rest, ready to be trashed with `POST /gifs/batch`.
+pub async fn duplicates(
+    State(app): State<App>,
+    Auth(p): Auth,
+    ApiQuery(q): ApiQuery<DuplicatesQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    p.require(Scope::Read)?;
+    let kind = match q.kind.as_deref() {
+        None | Some("any") => None,
+        Some(k) => Some(
+            media::Kind::parse(k)
+                .ok_or_else(|| ApiError::BadRequest("kind must be gif, video or any".into()))?,
+        ),
+    };
+    let distance = q.distance.unwrap_or(crate::dupes::DEFAULT_DISTANCE);
+    if distance > crate::dupes::MAX_DISTANCE {
+        return Err(ApiError::BadRequest(format!("distance must be 0 to {}", crate::dupes::MAX_DISTANCE)));
+    }
+    let limit = q.limit.unwrap_or(200).clamp(1, 1000);
+
+    let cands = gifs::dupe_candidates(&app.db, kind, &p.visibility()).await?;
+    let groups = tokio::task::spawn_blocking(move || crate::dupes::group(&cands, distance))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("grouping duplicates: {e}")))?;
+    let total_groups = groups.len();
+    let total_duplicates: usize = groups.iter().map(|g| g.duplicates.len()).sum();
+    let shown = &groups[..total_groups.min(limit)];
+
+    let ids: Vec<String> =
+        shown.iter().flat_map(|g| std::iter::once(&g.keep).chain(&g.duplicates)).cloned().collect();
+    let mut by_id: std::collections::HashMap<String, GifObject> = std::collections::HashMap::new();
+    for chunk in ids.chunks(500) {
+        let rows = gifs::get_many(&app.db, chunk).await?;
+        for o in objects(&app, rows).await? {
+            by_id.insert(o.id.clone(), o);
+        }
+    }
+    let mut out = Vec::with_capacity(shown.len());
+    for g in shown {
+        let Some(keep) = by_id.remove(&g.keep) else { continue };
+        let dupes: Vec<GifObject> = g.duplicates.iter().filter_map(|id| by_id.remove(id)).collect();
+        if !dupes.is_empty() {
+            out.push(json!({ "keep": keep, "duplicates": dupes }));
+        }
+    }
+    Ok(Json(json!({
+        "groups": out,
+        "total_groups": total_groups,
+        "total_duplicates": total_duplicates,
+    })))
+}
+
+// ---------------------------------------------------------------------------
 // Batch
 // ---------------------------------------------------------------------------
 

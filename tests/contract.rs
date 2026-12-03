@@ -147,6 +147,9 @@ async fn responses_match_their_schemas() {
     let (_, batch) =
         h.call("POST", "/api/v1/gifs/batch", Some(json!({"ids": [id, "AAAAAAAAAAAA"], "add": ["y"]}))).await;
     validate("BatchResult", &batch);
+    let (s, dupes) = h.call("GET", "/api/v1/gifs/duplicates?kind=any&distance=12", None).await;
+    assert_eq!(s, StatusCode::OK);
+    validate("Duplicates", &dupes);
     h.call("DELETE", &format!("/api/v1/gifs/{id}"), None).await;
     let (_, restored) = h.call("POST", &format!("/api/v1/gifs/{id}/restore"), None).await;
     validate("Gif", &restored);

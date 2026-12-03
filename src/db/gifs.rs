@@ -388,6 +388,39 @@ pub fn cursor_after(row: &GifRow, sort: Sort) -> Cursor {
     Cursor::of(row, sort)
 }
 
+/// Everything near-duplicate detection compares: ready GIFs outside the trash
+/// that the credential can see and that have a dHash.
+pub async fn dupe_candidates(
+    db: &Db,
+    kind: Option<crate::media::Kind>,
+    vis: &Visibility,
+) -> Result<Vec<crate::dupes::Candidate>, sqlx::Error> {
+    let mut qb = QueryBuilder::new(
+        "SELECT g.id, g.phash, g.kind, g.width, g.height, g.duration_ms, g.tag_count, g.created_at, g.thumbhash
+         FROM gifs g WHERE g.deleted_at IS NULL AND g.status = 'ready' AND g.phash IS NOT NULL",
+    );
+    if let Some(kind) = kind {
+        qb.push(" AND g.kind = ").push_bind(kind.as_str());
+    }
+    vis.push_clause(&mut qb, "g");
+    qb.build_query_as().fetch_all(db).await
+}
+
+/// Rows for these ids, in no particular order (missing ids are skipped).
+pub async fn get_many(db: &Db, ids: &[String]) -> Result<Vec<GifRow>, sqlx::Error> {
+    let mut out = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(500) {
+        let mut qb = QueryBuilder::new("SELECT * FROM gifs WHERE id IN (");
+        let mut sep = qb.separated(", ");
+        for id in chunk {
+            sep.push_bind(id.clone());
+        }
+        qb.push(")");
+        out.extend(qb.build_query_as::<GifRow>().fetch_all(db).await?);
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------------------
 // Batch loads
 // ---------------------------------------------------------------------------

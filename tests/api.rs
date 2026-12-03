@@ -560,3 +560,58 @@ async fn a_gif_that_gives_up_processing_sends_gif_failed() {
     let (_, v) = h.call("GET", &format!("/api/v1/gifs/{id}"), None).await;
     assert_eq!(v["status"], "failed");
 }
+
+#[tokio::test]
+async fn duplicates_are_grouped_keeping_the_tagged_then_the_earliest() {
+    let h = Harness::new().await;
+    let id = |v: &serde_json::Value| v["id"].as_str().unwrap().to_string();
+    // The same clip three times: the source GIF untagged, then a larger copy tagged, then an MP4
+    // re-encode untagged.
+    let src = gif(h.dir.path(), "a.gif", "96x64", 1);
+    let a = h.dir.path().join("a.gif");
+    let (b, c) = (h.dir.path().join("b.gif"), h.dir.path().join("c.mp4"));
+    ffmpeg(&["-i", a.to_str().unwrap(), "-vf", "scale=144:96", b.to_str().unwrap()]);
+    ffmpeg(&["-i", a.to_str().unwrap(), "-c:v", "libx264", "-pix_fmt", "yuv420p", c.to_str().unwrap()]);
+    let add = |bytes: Vec<u8>, tags: &'static str| {
+        let h = &h;
+        async move {
+            let (s, v) = h.add(&format!("?wait=30&tags={tags}"), bytes).await;
+            assert_eq!((s, v["status"].as_str()), (StatusCode::CREATED, Some("ready")), "{v}");
+            v
+        }
+    };
+    let first = add(src, "").await;
+    let tagged = add(std::fs::read(&b).unwrap(), "cat").await;
+    let third = add(std::fs::read(&c).unwrap(), "").await;
+    // Something else entirely.
+    let other = h.add_gif(7, "dog").await;
+    let path = h.dir.path().join("noise.gif");
+    ffmpeg(&["-f", "lavfi", "-i", "mandelbrot=size=96x64:rate=10,trim=duration=1.5", path.to_str().unwrap()]);
+    let (s, noise) = h.add("?wait=30", std::fs::read(&path).unwrap()).await;
+    assert_eq!(s, StatusCode::CREATED, "{noise}");
+
+    let (s, v) = h.call("GET", "/api/v1/gifs/duplicates", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["total_groups"], 1, "{v}");
+    assert_eq!(v["total_duplicates"], 2);
+    let g = &v["groups"][0];
+    assert_eq!(id(&g["keep"]), id(&tagged));
+    let dupes: Vec<String> = g["duplicates"].as_array().unwrap().iter().map(id).collect();
+    assert_eq!(dupes, vec![id(&first), id(&third)]);
+    assert!(!dupes.contains(&id(&other)) && !dupes.contains(&id(&noise)));
+
+    // Only GIFs here, so asking for videos finds nothing.
+    let (_, v) = h.call("GET", "/api/v1/gifs/duplicates?kind=video", None).await;
+    assert_eq!(v["total_groups"], 0);
+
+    // Trashed copies drop out; with one left there is no group.
+    let (s, _) = h.call("POST", "/api/v1/gifs/batch", Some(json!({"ids": dupes, "trash": true}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, v) = h.call("GET", "/api/v1/gifs/duplicates", None).await;
+    assert_eq!(v["groups"], json!([]));
+
+    for q in ["distance=13", "kind=sticker", "distance=-1"] {
+        let (s, v) = h.call("GET", &format!("/api/v1/gifs/duplicates?{q}"), None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{q}: {v}");
+    }
+}

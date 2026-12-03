@@ -8,6 +8,7 @@ pub mod cache;
 pub mod config;
 pub mod db;
 pub mod doctor;
+pub mod dupes;
 pub mod error;
 pub mod export;
 pub mod fetch;
