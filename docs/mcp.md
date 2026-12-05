@@ -90,3 +90,25 @@ curl -s https://gif.example.com/api/v1/mcp \
   API call (`rateLimit.readPerMin` unless the key has its own).
 - There is no event stream and no session: `GET /api/v1/mcp` answers 405, and
   the server never sends requests or notifications of its own.
+
+## Troubleshooting
+
+Ask the server directly, with the same URL and key as the client:
+
+```bash
+curl -i https://gif.example.com/api/v1/mcp \
+  -H "Authorization: Bearer ugf_…" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+```
+
+- `200` with `{"jsonrpc":"2.0","id":1,"result":{}}`: the server is fine; check the client's configuration
+  (the URL, and that the `Authorization` header is really in it).
+- `404` with `"detail":"no such endpoint"`: the running binary predates the MCP server. Update and rebuild
+  (with the flake: `nix flake update unigif`, then rebuild the host).
+- `404` with an empty body or an nginx page: something in front of Unigif does not pass `/api/v1/mcp` through.
+- `401`: the key is missing, mistyped, revoked or expired. A client that gets a 401 tries to sign in with OAuth,
+  which Unigif does not offer, and may then report the endpoint as not found or not authenticated.
+
+Logs: `journalctl -u unigif -f` on NixOS. Individual requests are logged at debug level; set
+`RUST_LOG=info,tower_http=debug` on the service to see each one with its status. nginx logs every request too
+(`journalctl -u nginx` or `/var/log/nginx/access.log`).
