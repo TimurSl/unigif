@@ -94,8 +94,17 @@ async fn frame_at(
     a.extend(input(full, Some("mov")));
     a.extend(jpeg_args(scale));
     a.extend(args!["-frames:v", "1", "-f", "image2pipe", "-"]);
-    let out = ff.run(a, timeout).await.with_context(|| format!("extracting the frame at {at:.3}s"))?;
-    Ok(is_jpeg(&out).then_some(out))
+    // A seek that finds no frame ends cleanly with no output in ffmpeg 6, but
+    // fails in ffmpeg 8 (the JPEG encoder is opened without a frame and
+    // refuses the default limited-range format). Either way the caller falls
+    // back to the last frame, which reports any real problem with the file.
+    match ff.run(a, timeout).await {
+        Ok(out) => Ok(is_jpeg(&out).then_some(out)),
+        Err(e) => {
+            tracing::debug!(error = ?e, at, "no frame at this position");
+            Ok(None)
+        }
+    }
 }
 
 /// The last frame. Decoding starts at the keyframe before the final second

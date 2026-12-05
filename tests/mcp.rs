@@ -148,6 +148,13 @@ async fn needs_a_key_and_speaks_json_rpc_errors() {
         .unwrap();
     assert_eq!(h.send(req).await.status(), StatusCode::OK);
 
+    // A client that got a 401 may look for OAuth metadata: a plain 404, not the web app's page.
+    for uri in ["/.well-known/oauth-protected-resource/api/v1/mcp", "/.well-known/oauth-authorization-server"]
+    {
+        let resp = h.send(Request::get(uri).body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+
     // No server-sent event stream.
     let resp = h.send(h.req("GET", MCP, Some(&h.token), None)).await;
     assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
