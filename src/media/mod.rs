@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 pub mod convert;
 pub mod ffmpeg;
+pub mod frames;
 pub mod probe;
 pub mod transcode;
 

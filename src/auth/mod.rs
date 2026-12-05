@@ -96,6 +96,7 @@ impl Scopes {
             "read_only" => Some(Self::from_slice(&[Scope::Read])),
             "uploader" => Some(Self::from_slice(&[Scope::Upload])),
             "picker" => Some(Self::from_slice(&[Scope::Read, Scope::Upload])),
+            "tagger" => Some(Self::from_slice(&[Scope::Read, Scope::Tag])),
             "full" => Some(Self::from_slice(&[Scope::Read, Scope::Upload, Scope::Tag, Scope::Delete])),
             _ => None,
         }
@@ -427,6 +428,7 @@ mod tests {
         assert!(!Scopes::preset("full").unwrap().contains(Scope::Admin));
         assert!(Scopes::all().contains(Scope::Admin));
         assert_eq!(Scopes::preset("picker").unwrap().names(), vec!["read", "upload"]);
+        assert_eq!(Scopes::preset("tagger").unwrap().names(), vec!["read", "tag"]);
     }
 
     #[test]

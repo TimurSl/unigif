@@ -8,6 +8,7 @@
   const presets: { id: KeyPreset; label: string; help: string }[] = [
     { id: 'read_only', label: 'Read only', help: 'Browse and search. For a friend or a public picker.' },
     { id: 'picker', label: 'Picker', help: 'Read, and add GIFs. For a chat client or a social network.' },
+    { id: 'tagger', label: 'Tagger', help: 'Read, and change hashtags. For an AI assistant over MCP.' },
     { id: 'uploader', label: 'Upload only', help: 'Add GIFs and nothing else. For a bot or a share hook.' },
     { id: 'full', label: 'Full', help: 'Read, add, tag and delete. Everything except managing keys.' },
   ];
@@ -17,12 +18,13 @@
     if (has('admin')) return 'Admin';
     if (has('tag') && has('delete')) return 'Full';
     if (has('read') && has('upload')) return 'Picker';
+    if (has('read') && has('tag') && scopes.length === 2) return 'Tagger';
     if (has('read') && scopes.length === 1) return 'Read only';
     if (has('upload') && scopes.length === 1) return 'Upload only';
     return scopes.join(', ');
   };
   const presetId = (scopes: string[]): KeyPreset | null =>
-    ({ 'Read only': 'read_only', Picker: 'picker', 'Upload only': 'uploader', Full: 'full' } as Record<string, KeyPreset>)[presetOf(scopes)] ?? null;
+    ({ 'Read only': 'read_only', Picker: 'picker', Tagger: 'tagger', 'Upload only': 'uploader', Full: 'full' } as Record<string, KeyPreset>)[presetOf(scopes)] ?? null;
 
   let keys: ApiKey[] = $state([]);
   let loaded = $state(false);
