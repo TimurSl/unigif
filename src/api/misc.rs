@@ -26,6 +26,7 @@ pub async fn stats(State(app): State<App>, Auth(p): Auth) -> Result<Json<Value>,
     Ok(Json(json!({
         "gifs": t.gifs,
         "unsorted": t.unsorted,
+        "review": t.review,
         "tags": super::tags::count_visible(&app.db, &vis).await?,
         "trash": gifs::trash_count(&app.db, &vis).await?,
         "bytes_stored": t.bytes_stored,

@@ -1,8 +1,8 @@
-// A very small path router. Routes: / (library), /unsorted, /search, /settings, /duplicates, /login. A GIF's detail view is an overlay
+// A very small path router. Routes: / (library), /unsorted, /review, /search, /settings, /duplicates, /login. A GIF's detail view is an overlay
 // on top of the current list, addressed by `?gif=<id>`, so the list underneath keeps its place.
 
 export interface Route {
-  view: 'library' | 'unsorted' | 'search' | 'settings' | 'tags' | 'trash' | 'duplicates' | 'keys' | 'login';
+  view: 'library' | 'unsorted' | 'review' | 'search' | 'settings' | 'tags' | 'trash' | 'duplicates' | 'keys' | 'login';
   q: string;
   /** Search view only: the provider being searched. */
   provider: string;
@@ -13,7 +13,7 @@ function parse(): Route {
   const params = new URLSearchParams(location.search);
   const path = location.pathname;
   const first = path.split('/')[1] ?? '';
-  const view = (['unsorted', 'search', 'settings', 'tags', 'trash', 'duplicates', 'keys', 'login'] as const).find((v) => v === first) ?? 'library';
+  const view = (['unsorted', 'review', 'search', 'settings', 'tags', 'trash', 'duplicates', 'keys', 'login'] as const).find((v) => v === first) ?? 'library';
   return { view, q: params.get('q') ?? '', provider: params.get('provider') ?? '', gif: params.get('gif') };
 }
 

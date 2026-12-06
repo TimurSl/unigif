@@ -68,11 +68,21 @@ Then ask something like *"Tag the unsorted GIFs in my Unigif library"*.
 | `list_items` | read | List or search GIFs **and** videos (`unsorted: true` for items without hashtags, `query` with the usual hashtag search, `kind`, `sort`, `limit` up to 50, `cursor`). Only ready items are listed. |
 | `view_item` | read | Look at one item. An animated GIF or a video comes back as **10 JPEG frames at 10 %, 20 %, … 100 %** of its length, each labelled with its position; a still image comes back as **1 JPEG**. Frames are at most `size` pixels on the long side (default 512, 64 to 1280, never enlarged). The item's current hashtags and description come with them, and a note when a video has sound. |
 | `list_tags` | read | The hashtags in use with their counts (`prefix`, `sort`: popular, recent or alpha), so the assistant reuses them rather than inventing near-synonyms. |
-| `tag_item` | tag | `add` and/or `remove` hashtags, or `set` to replace them all, and optionally `description` (the alt text; `""` or `null` clears it). The same rules as the API apply: hashtags are normalised (`#Cat` → `cat`), at most 32 per item, and a key may not use a hashtag it is denied. |
+| `tag_item` | tag | `add` and/or `remove` hashtags, or `set` to replace them all, and optionally `description` (the alt text; `""` or `null` clears it). The same rules as the API apply: hashtags are normalised (`#Cat` → `cat`), at most 32 per item, and a key may not use a hashtag it is denied. Every item touched by `tag_item` is added to the **Review** list so the owner can verify or edit the AI tags. |
 
 `initialize` returns instructions describing this workflow, which most clients
 pass on to the model. Mistakes in arguments come back as tool errors
 (`isError: true`) the model can read and correct.
+
+## Review list & import
+
+Items tagged with `tag_item` land in the **Review** tab in the web UI, where you can step through them, adjust their hashtags or description, and approve them out of the queue.
+
+You can also bulk-add existing items to the Review list from a list of Unigif links or IDs (such as `https://gif.example.com/?gif=13VDFm7us4TB`):
+
+- In the web UI: open **Review → Import list** and paste links or upload a `.txt` file.
+- Over the API: `POST /api/v1/gifs/review/import` with `{"text": "..."}`, `{"ids": [...]}`, or `text/plain`.
+- From the CLI: `unigif review import links.txt` (or `-` for stdin).
 
 ## Try it with curl
 

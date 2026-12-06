@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api, mediaPath, type Gif } from '../lib/api';
   import { canShare, copyGif, formatUrl, pageUrl, shareGif, trashGif, type Format } from '../lib/actions';
-  import { emitGif, errorText, onGifEvent, toast } from '../lib/app.svelte';
+  import { emitGif, errorText, onGifEvent, refreshStats, toast } from '../lib/app.svelte';
   import { formatBytes as size } from '../lib/format';
   import { closeGif, navigate, href } from '../lib/router.svelte';
   import Sorter from './Sorter.svelte';
@@ -112,6 +112,35 @@
       (e.currentTarget as HTMLTextAreaElement).blur();
     }
   }
+
+  let approving = $state(false);
+  async function approveReview() {
+    if (!gif || approving) return;
+    const id = gif.id;
+    approving = true;
+    try {
+      const updated = await api.patchGif(id, { review: false });
+      gif = updated;
+      emitGif('changed', updated);
+      void refreshStats();
+      toast('Marked as reviewed', {
+        action: {
+          label: 'Undo',
+          run: () =>
+            void api.patchGif(id, { review: true }).then((restored) => {
+              if (gif?.id === id) gif = restored;
+              emitGif('changed', restored);
+              void refreshStats();
+            }),
+        },
+        ms: 5000,
+      });
+    } catch (e) {
+      toast(errorText(e), { kind: 'error' });
+    } finally {
+      approving = false;
+    }
+  }
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -142,6 +171,17 @@
           {/if}
         </div>
         <div class="side">
+          {#if gif.review_at}
+            <section class="review-box" data-testid="detail-review">
+              <div class="row">
+                <h3>Review</h3>
+                <button class="btn primary" type="button" disabled={approving} onclick={approveReview} data-testid="detail-approve">
+                  Approve
+                </button>
+              </div>
+              <p class="muted">Tagged via MCP or imported for review.</p>
+            </section>
+          {/if}
           <section>
             <div class="row">
               <h3>Hashtags</h3>
@@ -315,6 +355,16 @@
   }
   .muted {
     color: var(--text-faint);
+  }
+  .review-box {
+    padding: 10px 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+  }
+  .review-box p {
+    margin: 6px 0 0;
+    font-size: 13px;
   }
   dl {
     display: grid;

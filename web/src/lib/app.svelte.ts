@@ -12,6 +12,7 @@ export interface Toast {
 export interface Prefs {
   proceed_to_next: boolean;
   unsorted_sort: 'new' | 'old';
+  review_sort: 'new' | 'old';
   library_sort: 'new' | 'used' | 'old';
   /** Library filter: everything, GIFs only or videos only. */
   library_kind: Kind | 'any';
@@ -22,7 +23,7 @@ export interface Prefs {
 const PREF_KEY = 'unigif.prefs';
 
 function loadLocalPrefs(): Prefs {
-  const base: Prefs = { proceed_to_next: true, unsorted_sort: 'new', library_sort: 'new', library_kind: 'any', upload_kind: 'gif' };
+  const base: Prefs = { proceed_to_next: true, unsorted_sort: 'new', review_sort: 'new', library_sort: 'new', library_kind: 'any', upload_kind: 'gif' };
   try {
     return { ...base, ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') };
   } catch {
@@ -79,6 +80,7 @@ export async function boot() {
     if (server) {
       if (typeof server.proceed_to_next === 'boolean') app.prefs.proceed_to_next = server.proceed_to_next;
       if (server.unsorted_sort === 'new' || server.unsorted_sort === 'old') app.prefs.unsorted_sort = server.unsorted_sort;
+      if (server.review_sort === 'new' || server.review_sort === 'old') app.prefs.review_sort = server.review_sort;
       if (server.library_sort === 'new' || server.library_sort === 'used' || server.library_sort === 'old') app.prefs.library_sort = server.library_sort;
       if (server.library_kind === 'any' || server.library_kind === 'gif' || server.library_kind === 'video') app.prefs.library_kind = server.library_kind;
       if (server.upload_kind === 'gif' || server.upload_kind === 'video' || server.upload_kind === 'auto') app.prefs.upload_kind = server.upload_kind;

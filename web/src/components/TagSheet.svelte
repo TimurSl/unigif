@@ -18,12 +18,12 @@
     onclose,
   }: {
     gif: Gif;
-    mode: 'queue' | 'edit';
+    mode: 'queue' | 'review' | 'edit';
     heading: string;
     proceed?: boolean;
     canGoBack?: boolean;
     /** `opposite` is true for Shift+Enter: do the reverse of the "proceed" checkbox, once. */
-    onsave: (tags: string[], opposite: boolean) => void;
+    onsave: (tags: string[], opposite: boolean, description?: string) => void;
     onskip: () => void;
     onprev: () => void;
     ontrash: () => void;
@@ -32,6 +32,8 @@
 
   // svelte-ignore state_referenced_locally
   let chips: string[] = $state(gif.tags.slice());
+  // svelte-ignore state_referenced_locally
+  let description = $state(gif.description ?? '');
   let draft = $state('');
   let suggestions: Tag[] = $state([]);
   let active = $state(-1);
@@ -42,6 +44,13 @@
   let dialog: HTMLDivElement | undefined = $state();
   let loaded = $state(false);
 
+  const isQueue = $derived(mode === 'queue' || mode === 'review');
+  const reviewChanged = $derived(
+    mode === 'review' &&
+      (chips.join('\0') !== gif.tags.join('\0') ||
+        draft.trim().length > 0 ||
+        description.trim() !== (gif.description ?? '').trim()),
+  );
   const draftTag = $derived(normalizeTag(draft));
   const canCreate = $derived(draftTag !== null && !chips.includes(draftTag) && !suggestions.some((s) => s.name === draftTag));
   const rows = $derived([
@@ -143,12 +152,12 @@
 
   function submit(opposite = false) {
     commitDraft();
-    if (chips.length === 0) {
+    if (mode !== 'review' && chips.length === 0) {
       flash('Add a hashtag, or Skip');
       input?.focus();
       return;
     }
-    onsave(chips.slice(), opposite);
+    onsave(chips.slice(), opposite, mode === 'review' ? description : undefined);
   }
 
   function accept(row: { name: string }) {
@@ -191,12 +200,12 @@
         else if (recent[n - 1]) toggle(recent[n - 1]);
         return;
       }
-      if (mode === 'queue' && e.key === 'ArrowRight') {
+      if (isQueue && e.key === 'ArrowRight') {
         e.preventDefault();
         onskip();
         return;
       }
-      if (mode === 'queue' && e.key === 'ArrowLeft') {
+      if (isQueue && e.key === 'ArrowLeft') {
         e.preventDefault();
         if (canGoBack) onprev();
         return;
@@ -274,8 +283,8 @@
         class="player"
         style:aspect-ratio={gif.width && gif.height ? `${gif.width} / ${gif.height}` : undefined}
         use:swipe={{
-          left: mode === 'queue' ? onskip : undefined,
-          right: mode === 'queue' && canGoBack ? onprev : undefined,
+          left: isQueue ? onskip : undefined,
+          right: isQueue && canGoBack ? onprev : undefined,
           down: onclose,
         }}
       >
@@ -285,7 +294,7 @@
           <p class="note">{gif.status === 'failed' ? 'Could not be processed' : 'Processing…'}</p>
         {/if}
       </div>
-      {#if mode === 'queue'}
+      {#if isQueue}
         <div class="nav">
           <button class="btn ghost" type="button" disabled={!canGoBack} onclick={onprev}>← Prev <kbd>Alt ←</kbd></button>
           <button class="btn ghost" type="button" onclick={onskip}>Skip → <kbd>Alt →</kbd></button>
@@ -386,16 +395,37 @@
         <p class="hint" role="status">{hint}</p>
       </div>
 
+      {#if mode === 'review'}
+        <label class="review-desc">
+          <h3>Description</h3>
+          <textarea
+            bind:value={description}
+            rows="2"
+            maxlength="2000"
+            placeholder="What happens in it (used as alt text)"
+            onkeydown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                submit(e.shiftKey);
+              }
+            }}
+            data-testid="review-description"
+          ></textarea>
+        </label>
+      {/if}
+
       <footer>
-        {#if mode === 'queue'}
+        {#if isQueue}
           <label class="check">
             <input type="checkbox" bind:checked={proceed} />
-            Proceed to next unsorted
+            {mode === 'review' ? 'Proceed to next to review' : 'Proceed to next unsorted'}
           </label>
         {:else}
           <span></span>
         {/if}
-        <button class="btn primary" type="button" onclick={() => submit(false)}>Save <kbd>⏎</kbd></button>
+        <button class="btn primary" type="button" onclick={() => submit(false)}>
+          {mode === 'review' ? (reviewChanged ? 'Save & approve' : 'Approve') : 'Save'} <kbd>⏎</kbd>
+        </button>
       </footer>
     </div>
   </div>
@@ -593,6 +623,26 @@
     margin: 6px 2px 0;
     font-size: 13px;
     color: var(--text-muted);
+  }
+  .review-desc {
+    display: block;
+  }
+  .review-desc textarea {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    resize: vertical;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+  }
+  .review-desc textarea:focus {
+    outline: none;
+    border-color: var(--border-strong);
   }
   .shake .box {
     animation: shake 300ms;

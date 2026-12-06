@@ -121,6 +121,7 @@ async fn responses_match_their_schemas() {
         "/api/v1/gifs".to_string(),
         "/api/v1/gifs?limit=1".to_string(),
         "/api/v1/gifs?q=cat&sort=used".to_string(),
+        "/api/v1/gifs?review=true".to_string(),
         "/api/v1/gifs?trash=true".to_string(),
     ] {
         let (s, v) = h.call("GET", &uri, None).await;
@@ -144,6 +145,11 @@ async fn responses_match_their_schemas() {
     validate("Gif", &g);
     let (_, next) = h.call("GET", "/api/v1/gifs/unsorted/next", None).await;
     validate("UnsortedNext", &next);
+    let (_, rnext) = h.call("GET", "/api/v1/gifs/review/next", None).await;
+    validate("UnsortedNext", &rnext);
+    let (s, rimp) = h.call("POST", "/api/v1/gifs/review/import", Some(json!({"ids": [id]}))).await;
+    assert_eq!(s, StatusCode::OK);
+    validate("ReviewImportResult", &rimp);
     let (_, batch) =
         h.call("POST", "/api/v1/gifs/batch", Some(json!({"ids": [id, "AAAAAAAAAAAA"], "add": ["y"]}))).await;
     validate("BatchResult", &batch);

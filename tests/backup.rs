@@ -81,13 +81,8 @@ async fn pending_migration_snapshots_the_existing_database_first() {
     let latest: i64 =
         sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations").fetch_one(&pool).await.unwrap();
     sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?").bind(latest).execute(&pool).await.unwrap();
-    // Undo what the latest migration (0004_videos) created.
-    for stmt in [
-        "DROP INDEX gifs_kind",
-        "DROP INDEX gifs_kind_used",
-        "ALTER TABLE gifs DROP COLUMN kind",
-        "ALTER TABLE gifs DROP COLUMN has_audio",
-    ] {
+    // Undo what the latest migration (0005_review) created.
+    for stmt in ["DROP INDEX gifs_review", "ALTER TABLE gifs DROP COLUMN review_at"] {
         sqlx::query(stmt).execute(&pool).await.unwrap();
     }
     drop(pool);
@@ -104,8 +99,8 @@ async fn pending_migration_snapshots_the_existing_database_first() {
     );
     // The copy is the state before migrating: no new index; the live DB has it again.
     let snap = data.join("backups").join(&snaps[0]);
-    assert_eq!(scalar(&snap, "SELECT count(*) FROM sqlite_master WHERE name = 'gifs_kind'").await, 0);
-    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name = 'gifs_kind'")
+    assert_eq!(scalar(&snap, "SELECT count(*) FROM sqlite_master WHERE name = 'gifs_review'").await, 0);
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name = 'gifs_review'")
         .fetch_one(&pool)
         .await
         .unwrap();

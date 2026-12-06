@@ -109,7 +109,7 @@
       {:else if route.view === 'search'}
         <Search />
       {:else}
-        <ListView view={route.view === 'unsorted' ? 'unsorted' : 'library'} onupload={() => picker?.click()} />
+        <ListView view={route.view === 'unsorted' ? 'unsorted' : route.view === 'review' ? 'review' : 'library'} onupload={() => picker?.click()} />
       {/if}
     {/key}
   </div>

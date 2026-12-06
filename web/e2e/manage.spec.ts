@@ -526,3 +526,67 @@ test('duplicates: copies are found, the later or untagged ones ticked, and trash
   await expect(group).toHaveCount(0);
   expect((await page.request.get(`/api/v1/gifs/${first.id}`)).status()).toBe(404);
 });
+
+test('review list: MCP tag_item adds to Review, review sorter approves, and import list works', async ({ page, playwright, baseURL }) => {
+  await login(page);
+  const key = await makeKey(page, 'tagger');
+  const api = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Authorization: `Bearer ${key}` } });
+
+  const uploadRes = await page.request.post('/api/v1/gifs?wait=30', {
+    data: readFileSync(files[0]),
+    headers: { 'Content-Type': 'image/gif', 'X-Unigif-Request': '1' },
+  });
+  expect([200, 201]).toContain(uploadRes.status());
+  const gifA = (await uploadRes.json()) as GifJson;
+
+  const uploadRes2 = await page.request.post('/api/v1/gifs?wait=30&tags=existing', {
+    data: readFileSync(files[1]),
+    headers: { 'Content-Type': 'image/gif', 'X-Unigif-Request': '1' },
+  });
+  expect([200, 201]).toContain(uploadRes2.status());
+  const gifB = (await uploadRes2.json()) as GifJson;
+
+  // MCP tag_item places gifA in Review.
+  const mcpRes = await api.post('/api/v1/mcp', {
+    data: {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'tag_item', arguments: { id: gifA.id, set: ['ai_cat'], description: 'AI caption' } },
+    },
+  });
+  expect(mcpRes.ok()).toBeTruthy();
+  await api.dispose();
+
+  await expect(page.getByTestId('review-count')).toHaveText('1');
+  await page.getByRole('link', { name: /Review/ }).click();
+  await expect(page).toHaveURL(/\/review$/);
+  await expect(page.getByRole('button', { name: /#ai_cat/ })).toHaveCount(1);
+
+  // Start reviewing, edit description and approve.
+  await page.getByRole('button', { name: 'Start reviewing' }).click();
+  const dialog = page.getByRole('dialog', { name: /Review · 1 of 1/ });
+  await expect(dialog).toBeVisible();
+  await page.getByTestId('review-description').fill('Verified caption');
+  await page.getByRole('button', { name: /Save & approve/ }).click();
+  await expect(page.getByRole('dialog', { name: 'All reviewed' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByTestId('review-count')).toHaveCount(0);
+
+  // Import list modal with link format from other/all_tagged_links.txt.
+  await page.getByRole('button', { name: 'Import list' }).click();
+  await expect(page.getByRole('dialog', { name: 'Import review list' })).toBeVisible();
+  await page.getByTestId('review-import-text').fill(`https://gifs.zenisoft.net.ua/?gif=${gifB.id}\n`);
+  await page.getByTestId('review-import-submit').click();
+  await expect(page.getByText('Added 1 to review')).toBeVisible();
+  await expect(page.getByTestId('review-count')).toHaveText('1');
+
+  // Batch "Mark reviewed" with Undo.
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: 'Select all loaded' }).click();
+  await page.getByRole('button', { name: 'Mark reviewed' }).click();
+  await expect(page.getByText('1 item marked as reviewed')).toBeVisible();
+  await expect(page.getByTestId('review-count')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByTestId('review-count')).toHaveText('1');
+});

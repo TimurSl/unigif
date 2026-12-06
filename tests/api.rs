@@ -615,3 +615,99 @@ async fn duplicates_are_grouped_keeping_the_tagged_then_the_earliest() {
         assert_eq!(s, StatusCode::BAD_REQUEST, "{q}: {v}");
     }
 }
+
+#[tokio::test]
+async fn review_list_lifecycle_and_import() {
+    let h = Harness::new().await;
+    let a = h.add_gif(1, "cat").await;
+    let b = h.add_gif(2, "dog").await;
+    let c = h.add_gif(3, "secret").await;
+    let trashed = h.add_gif(4, "old").await;
+    let (a, b, c, trashed) = (
+        a["id"].as_str().unwrap(),
+        b["id"].as_str().unwrap(),
+        c["id"].as_str().unwrap(),
+        trashed["id"].as_str().unwrap(),
+    );
+
+    // Normal REST tagging does not put items into the review list.
+    let (s, patched) =
+        h.call("PATCH", &format!("/api/v1/gifs/{a}"), Some(json!({"tags": ["cat", "cute"]}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(patched["review_at"].is_null());
+    let (_, st) = h.call("GET", "/api/v1/stats", None).await;
+    assert_eq!(st["review"], 0);
+
+    // Trash `trashed` so import treats it as not_found.
+    assert_eq!(h.call("DELETE", &format!("/api/v1/gifs/{trashed}"), None).await.0, StatusCode::NO_CONTENT);
+
+    // Import using links like other/all_tagged_links.txt, bare IDs, duplicates, invalid lines, and missing IDs.
+    let text = format!(
+        "# tagged links\n\
+         https://gifs.zenisoft.net.ua/?gif={a}\n\
+         https://gifs.zenisoft.net.ua/?gif={a}\n\
+         {b}\n\
+         /g/{c}.mp4\n\
+         https://gifs.zenisoft.net.ua/?gif={trashed}\n\
+         https://gifs.zenisoft.net.ua/?gif=AAAAAAAAAAAA\n\
+         not a link\n"
+    );
+    let (s, imp) = h.call("POST", "/api/v1/gifs/review/import", Some(json!({"text": text}))).await;
+    assert_eq!(s, StatusCode::OK, "{imp}");
+    assert_eq!(imp["added"], 3);
+    assert_eq!(imp["already_in_review"], 0);
+    assert_eq!(imp["invalid"], 1);
+    assert_eq!(imp["not_found"], json!([trashed, "AAAAAAAAAAAA"]));
+
+    // Importing again reports already_in_review.
+    let (s, imp2) = h
+        .call("POST", "/api/v1/gifs/review/import", Some(json!({"ids": [a, "https://example.com/?gif="]})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{imp2}");
+    assert_eq!(imp2["added"], 0);
+    assert_eq!(imp2["already_in_review"], 1);
+    assert_eq!(imp2["invalid"], 1);
+
+    // text/plain import works too.
+    let req = Request::post("/api/v1/gifs/review/import")
+        .header("authorization", format!("Bearer {}", h.token))
+        .header("content-type", "text/plain")
+        .body(Body::from(format!("https://gifs.zenisoft.net.ua/?gif={b}\n")))
+        .unwrap();
+    let (s, imp_plain) = json(h.send(req).await).await;
+    assert_eq!(s, StatusCode::OK, "{imp_plain}");
+    assert_eq!(imp_plain["already_in_review"], 1);
+
+    // Hidden hashtags (`deny_tags`) cannot see or import hidden items into review.
+    let restricted = h
+        .mint(
+            unigif::auth::Scopes::from_slice(&[unigif::auth::Scope::Read, unigif::auth::Scope::Tag]),
+            &["secret"],
+        )
+        .await;
+    let (_, rev_restricted) =
+        json(h.send(h.req("GET", "/api/v1/gifs?review=true", Some(&restricted), None)).await).await;
+    assert_eq!(Harness::ids(&rev_restricted), vec![b.to_string(), a.to_string()]);
+    let (_, imp_restricted) = json(
+        h.send(h.req("POST", "/api/v1/gifs/review/import", Some(&restricted), Some(json!({"ids": [c]}))))
+            .await,
+    )
+    .await;
+    assert_eq!(imp_restricted["not_found"], json!([c]));
+
+    // Empty {} is 400.
+    let (s, _) = h.call("POST", "/api/v1/gifs/review/import", Some(json!({}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // PATCH with review: false approves one; batch approves the rest.
+    let (s, approved) = h.call("PATCH", &format!("/api/v1/gifs/{a}"), Some(json!({"review": false}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(approved["review_at"].is_null());
+
+    let (s, batch_res) =
+        h.call("POST", "/api/v1/gifs/batch", Some(json!({"ids": [b, c], "review": false}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(batch_res["updated"], 2);
+    let (_, st) = h.call("GET", "/api/v1/stats", None).await;
+    assert_eq!(st["review"], 0);
+}

@@ -14,7 +14,7 @@
     gif: editGif,
     onclose,
   }: {
-    mode: 'queue' | 'edit';
+    mode: 'queue' | 'review' | 'edit';
     /** Queue mode: open at this GIF instead of the head of the queue. */
     startId?: string;
     /** Edit mode: the GIF whose hashtags are edited. */
@@ -38,18 +38,20 @@
     if (proceed !== app.prefs.proceed_to_next) setPref('proceed_to_next', proceed);
   });
 
-  const sort = () => app.prefs.unsorted_sort;
+  const sort = () => (mode === 'review' ? app.prefs.review_sort : app.prefs.unsorted_sort);
+  const queueNext = (after: string | undefined) =>
+    mode === 'review' ? api.reviewNext(after, sort()) : api.unsortedNext(after, sort());
 
   function fetchNext(after: string | undefined): Promise<Next> {
     if (after && preload?.after === after) return preload.promise;
-    const promise = api.unsortedNext(after, sort());
+    const promise = queueNext(after);
     if (after) preload = { after, promise };
     return promise;
   }
 
   /** Fetch the item after `g` ahead of time and warm the browser cache with its video. */
   function prefetchAfter(g: Gif) {
-    const promise = api.unsortedNext(g.id, sort());
+    const promise = queueNext(g.id);
     preload = { after: g.id, promise };
     promise
       .then((n) => {
@@ -94,13 +96,13 @@
       }
       if (startId) {
         const g = await api.getGif(startId);
-        const n = await api.unsortedNext(g.id, sort());
+        const n = await queueNext(g.id);
         preload = { after: g.id, promise: Promise.resolve(n) };
         runTotal = n.total;
         handled = Math.max(0, n.total - (n.item ? n.remaining + 1 : 0) - 1);
         show(g);
       } else {
-        const n = await api.unsortedNext(undefined, sort());
+        const n = await queueNext(undefined);
         runTotal = n.total;
         show(n.item);
       }
@@ -112,9 +114,9 @@
     ready = true;
   }
 
-  async function advance() {
+  async function advance(fromOverride?: Gif) {
     if (!current) return;
-    const from = current;
+    const from = fromOverride ?? current;
     back.push(from);
     handled++;
     const queued = forward.pop();
@@ -143,17 +145,20 @@
     void refreshStats();
   }
 
-  function save(tags: string[], opposite: boolean) {
+  function save(tags: string[], opposite: boolean, description?: string) {
     const g = current;
     if (!g) return;
     // "Same as last" and the recent list must not wait for the round trip.
-    noteSaved(tags);
+    if (tags.length > 0) noteSaved(tags);
+    const desc = mode === 'review' ? (description?.trim() ? description.trim() : null) : undefined;
     const send = () =>
-      api
-        .setTags(g.id, tags)
+      (mode === 'review'
+        ? api.patchGif(g.id, { tags, description: desc, review: false })
+        : api.setTags(g.id, tags)
+      )
         .then(finish)
         .catch((e) =>
-          toast(`Could not save #${tags[0]}…: ${errorText(e)}`, {
+          toast(`Could not save${tags[0] ? ` #${tags[0]}…` : ''}: ${errorText(e)}`, {
             kind: 'error',
             action: { label: 'Retry', run: send },
             ms: 10000,
@@ -164,8 +169,9 @@
       onclose();
       return;
     }
+    const nextBack = mode === 'review' ? { ...g, tags, description: desc ?? null, review_at: null } : { ...g, tags };
     // Optimistic: the next GIF is shown at once while the request runs.
-    if (proceed !== opposite) void advance();
+    if (proceed !== opposite) void advance(nextBack);
     else onclose();
   }
 
@@ -178,14 +184,23 @@
   }
 
   const heading = $derived(
-    mode === 'edit' ? 'Edit hashtags' : `Unsorted · ${Math.min(handled + 1, Math.max(runTotal, handled + 1))} of ${Math.max(runTotal, handled + 1)}`,
+    mode === 'edit'
+      ? 'Edit hashtags'
+      : `${mode === 'review' ? 'Review' : 'Unsorted'} · ${Math.min(handled + 1, Math.max(runTotal, handled + 1))} of ${Math.max(runTotal, handled + 1)}`,
   );
 </script>
 
 <div class="scrim" role="presentation" onmousedown={(e) => e.target === e.currentTarget && onclose()}>
   {#if finished}
-    <div class="done" role="dialog" aria-modal="true" aria-label="All sorted" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && onclose()}>
-      <p>All sorted.</p>
+    <div
+      class="done"
+      role="dialog"
+      aria-modal="true"
+      aria-label={mode === 'review' ? 'All reviewed' : 'All sorted'}
+      tabindex="-1"
+      onkeydown={(e) => e.key === 'Escape' && onclose()}
+    >
+      <p>{mode === 'review' ? 'All reviewed.' : 'All sorted.'}</p>
       <!-- svelte-ignore a11y_autofocus -->
       <button class="btn primary" type="button" autofocus onclick={onclose}>Close</button>
     </div>

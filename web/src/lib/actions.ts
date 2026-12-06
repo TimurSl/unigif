@@ -88,8 +88,8 @@ export async function trashGif(g: Gif): Promise<boolean> {
 
 const BATCH_MAX = 500;
 
-/** Tag changes or trash for many GIFs; the server takes 500 ids a request. */
-export async function batchChange(ids: string[], change: { add?: string[]; remove?: string[]; trash?: boolean }) {
+/** Tag changes, review flag, or trash for many GIFs; the server takes 500 ids a request. */
+export async function batchChange(ids: string[], change: { add?: string[]; remove?: string[]; review?: boolean; trash?: boolean }) {
   ignoreEventsFor(ids);
   for (let i = 0; i < ids.length; i += BATCH_MAX) await api.batch(ids.slice(i, i + BATCH_MAX), change);
 }

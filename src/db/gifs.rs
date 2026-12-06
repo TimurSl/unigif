@@ -33,6 +33,7 @@ pub struct GifRow {
     pub last_used_at: Option<i64>,
     pub created_at: i64,
     pub sorted_at: Option<i64>,
+    pub review_at: Option<i64>,
     pub deleted_at: Option<i64>,
     /// `gif` or `video`.
     pub kind: String,
@@ -252,6 +253,7 @@ pub struct ListParams {
     /// Hashtags a GIF must not carry.
     pub exclude: Vec<String>,
     pub unsorted: bool,
+    pub review: bool,
     /// Only items of this kind; `None` lists both.
     pub kind: Option<crate::media::Kind>,
     /// Matches nothing (a search token that cannot be a hashtag).
@@ -278,6 +280,9 @@ fn push_filters(qb: &mut QueryBuilder<'_, Sqlite>, p: &ListParams, vis: &Visibil
     }
     if p.unsorted {
         qb.push(" AND g.tag_count = 0");
+    }
+    if p.review {
+        qb.push(" AND g.review_at IS NOT NULL");
     }
     if let Some(kind) = p.kind {
         qb.push(" AND g.kind = ").push_bind(kind.as_str());
@@ -525,6 +530,7 @@ pub async fn restore(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<bool,
 pub struct Totals {
     pub gifs: i64,
     pub unsorted: i64,
+    pub review: i64,
     pub bytes_stored: i64,
     pub bytes_original: i64,
 }
@@ -533,12 +539,39 @@ pub async fn totals(db: &Db, vis: &Visibility) -> Result<Totals, sqlx::Error> {
     let mut qb = QueryBuilder::new(
         "SELECT COUNT(*) AS gifs,
                 COALESCE(SUM(CASE WHEN g.tag_count = 0 THEN 1 ELSE 0 END), 0) AS unsorted,
+                COALESCE(SUM(CASE WHEN g.review_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS review,
                 COALESCE(SUM(CASE WHEN g.status = 'ready' THEN g.bytes_stored ELSE 0 END), 0) AS bytes_stored,
                 COALESCE(SUM(CASE WHEN g.status = 'ready' THEN g.bytes_original ELSE 0 END), 0) AS bytes_original
          FROM gifs g WHERE g.deleted_at IS NULL AND g.status IN ('ready', 'processing')",
     );
     vis.push_clause(&mut qb, "g");
     qb.build_query_as().fetch_one(db).await
+}
+
+/// Put a GIF into or take it out of the review list.
+/// When `review` is true, keeps an existing `review_at` timestamp if present.
+pub async fn set_review(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    review: bool,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    if review {
+        sqlx::query("UPDATE gifs SET review_at = COALESCE(review_at, ?) WHERE id = ?")
+            .bind(now)
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+    } else {
+        sqlx::query("UPDATE gifs SET review_at = NULL WHERE id = ?").bind(id).execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
+/// Mark a GIF for review with a fresh timestamp (used when MCP tags or re-tags an item).
+pub async fn touch_review(tx: &mut Transaction<'_, Sqlite>, id: &str, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE gifs SET review_at = ? WHERE id = ?").bind(now).bind(id).execute(&mut **tx).await?;
+    Ok(())
 }
 
 pub async fn trash_count(db: &Db, vis: &Visibility) -> Result<i64, sqlx::Error> {

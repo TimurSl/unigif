@@ -1,23 +1,25 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { batchChange, restoreMany } from '../lib/actions';
-  import { type Gif } from '../lib/api';
+  import { type Gif, type ReviewImportResult } from '../lib/api';
   import { app, emitGif, errorText, loadRecent, onGifEvent, onResync, refreshStats, refreshTopTags, setPref, toast } from '../lib/app.svelte';
   import { Feed } from '../lib/feed.svelte';
   import { href, linkClick, navigate, openGif, route } from '../lib/router.svelte';
   import { Selection } from '../lib/selection.svelte';
   import BatchSheet from './BatchSheet.svelte';
   import Grid from './Grid.svelte';
+  import ReviewImportSheet from './ReviewImportSheet.svelte';
   import SearchBar from './SearchBar.svelte';
   import SelectionBar from './SelectionBar.svelte';
   import Sorter from './Sorter.svelte';
   import TileMenu from './TileMenu.svelte';
 
-  let { view, onupload }: { view: 'library' | 'unsorted'; onupload: () => void } = $props();
+  let { view, onupload }: { view: 'library' | 'unsorted' | 'review'; onupload: () => void } = $props();
 
   let draft = $state('');
   let searchInput: HTMLInputElement | undefined = $state();
   let sorting: { startId?: string } | null = $state(null);
+  let importingReview = $state(false);
   /** Phone: the long-press menu, and the tag sheet it can open for one GIF. */
   let menu: Gif | null = $state(null);
   let editing: Gif | null = $state(null);
@@ -30,7 +32,9 @@
   const feed = new Feed(() =>
     view === 'unsorted'
       ? { unsorted: true, sort: app.prefs.unsorted_sort, kind: 'any' }
-      : { q: query || undefined, sort: app.prefs.library_sort, kind: app.prefs.library_kind },
+      : view === 'review'
+        ? { review: true, sort: app.prefs.review_sort, kind: 'any' }
+        : { q: query || undefined, sort: app.prefs.library_sort, kind: app.prefs.library_kind },
   );
 
   const selectedGifs = $derived(feed.items.filter((g) => selection.has(g.id)));
@@ -38,7 +42,13 @@
   let lastKey = '';
   let debounce: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    const key = `${view}|${view === 'unsorted' ? app.prefs.unsorted_sort : `${app.prefs.library_sort}|${app.prefs.library_kind}|${query}`}`;
+    const key = `${view}|${
+      view === 'unsorted'
+        ? app.prefs.unsorted_sort
+        : view === 'review'
+          ? app.prefs.review_sort
+          : `${app.prefs.library_sort}|${app.prefs.library_kind}|${query}`
+    }`;
     if (key === lastKey) return;
     const first = lastKey === '';
     lastKey = key;
@@ -60,7 +70,9 @@
       if (feed.has(g.id)) return feed.replace(g);
       // New to this list (uploaded, restored, or newly matching the search): put it at its place, or say
       // there is something new when its place is further down than what has been loaded.
-      if (fits && !feed.insertSorted(g, view === 'unsorted' ? app.prefs.unsorted_sort : app.prefs.library_sort)) {
+      const activeSort =
+        view === 'unsorted' ? app.prefs.unsorted_sort : view === 'review' ? app.prefs.review_sort : app.prefs.library_sort;
+      if (fits && !feed.insertSorted(g, activeSort)) {
         newResults = true;
       }
     });
@@ -85,6 +97,7 @@
    */
   function belongs(g: Gif): boolean | null {
     if (view === 'unsorted') return g.tags.length === 0;
+    if (view === 'review') return g.review_at !== null;
     if (app.prefs.library_kind !== 'any' && g.kind !== app.prefs.library_kind) return false;
     if (!matchesChips(g)) return false;
     return draft.trim() === '' ? true : null;
@@ -102,7 +115,7 @@
   }
 
   function onWindowKey(e: KeyboardEvent) {
-    if (e.key === 'Escape' && selection.active && !batchSheet && !sorting && !editing && !menu) {
+    if (e.key === 'Escape' && selection.active && !batchSheet && !sorting && !editing && !menu && !importingReview) {
       selection.stop();
       return;
     }
@@ -125,7 +138,7 @@
       selection.start(g.id);
       return;
     }
-    if (view === 'unsorted') sorting = { startId: g.id };
+    if (view === 'unsorted' || view === 'review') sorting = { startId: g.id };
     else openGif(g.id);
   }
 
@@ -173,6 +186,41 @@
     });
   }
 
+  async function approveSelected() {
+    const ids = [...selection.ids];
+    if (ids.length === 0) return;
+    try {
+      await batchChange(ids, { review: false });
+    } catch (e) {
+      toast(errorText(e), { kind: 'error' });
+      return;
+    }
+    for (const id of ids) feed.remove(id);
+    selection.stop();
+    void refreshStats();
+    toast(`${ids.length} ${ids.length === 1 ? 'item' : 'items'} marked as reviewed`, {
+      action: {
+        label: 'Undo',
+        run: () =>
+          void batchChange(ids, { review: true }).then(() => {
+            void refreshStats();
+            reload();
+          }),
+      },
+      ms: 6000,
+    });
+  }
+
+  function onReviewImported(res: ReviewImportResult) {
+    reload();
+    void refreshStats();
+    const parts = [`Added ${res.added} to review`];
+    if (res.already_in_review > 0) parts.push(`${res.already_in_review} already in review`);
+    if (res.not_found.length > 0) parts.push(`${res.not_found.length} not found`);
+    if (res.invalid > 0) parts.push(`${res.invalid} unrecognised`);
+    toast(parts.join(' · '));
+  }
+
   const total = $derived(app.stats?.gifs ?? 0);
 </script>
 
@@ -182,6 +230,25 @@
   <div class="top">
     {#if view === 'library'}
       <SearchBar {chips} bind:draft bind:input={searchInput} onchips={setChips} />
+    {:else if view === 'review'}
+      <div class="unsorted-head">
+        <h1>Review</h1>
+        <span class="muted">{app.stats?.review ?? 0} to review</span>
+        <label class="order">
+          Order
+          <select
+            value={app.prefs.review_sort}
+            onchange={(e) => setPref('review_sort', e.currentTarget.value === 'old' ? 'old' : 'new')}
+          >
+            <option value="new">Newest first</option>
+            <option value="old">Oldest first</option>
+          </select>
+        </label>
+        <button class="btn" type="button" onclick={() => (importingReview = true)}>Import list</button>
+        <button class="btn primary" type="button" disabled={(app.stats?.review ?? 0) === 0} onclick={() => (sorting = {})}>
+          Start reviewing
+        </button>
+      </div>
     {:else}
       <div class="unsorted-head">
         <h1>Unsorted</h1>
@@ -278,6 +345,9 @@
       {#if view === 'unsorted'}
         <p><strong>All sorted.</strong></p>
         <p>New GIFs land here until they get a hashtag.</p>
+      {:else if view === 'review'}
+        <p><strong>All reviewed.</strong></p>
+        <p>GIFs tagged through MCP land here so you can check their hashtags, or import a list of links.</p>
       {:else if query}
         <p><strong>No GIFs match.</strong></p>
         <p>Try fewer hashtags.</p>
@@ -290,6 +360,9 @@
 
   {#if selection.active}
     <SelectionBar count={selection.count} loaded={feed.items.length} onall={() => selection.all(feed.items)} oncancel={() => selection.stop()}>
+      {#if view === 'review'}
+        <button class="btn primary" type="button" disabled={selection.count === 0} onclick={approveSelected}>Mark reviewed</button>
+      {/if}
       <button class="btn" type="button" disabled={selection.count === 0} onclick={() => (batchSheet = 'add')}>Add hashtags</button>
       <button class="btn" type="button" disabled={selection.count === 0} onclick={() => (batchSheet = 'remove')}>Remove hashtags</button>
       <button class="btn danger" type="button" disabled={selection.count === 0} onclick={trashSelected}>Move to trash</button>
@@ -306,8 +379,12 @@
   />
 {/if}
 
+{#if importingReview}
+  <ReviewImportSheet onimported={onReviewImported} onclose={() => (importingReview = false)} />
+{/if}
+
 {#if sorting}
-  <Sorter mode="queue" startId={sorting.startId} onclose={() => (sorting = null)} />
+  <Sorter mode={view === 'review' ? 'review' : 'queue'} startId={sorting.startId} onclose={() => (sorting = null)} />
 {/if}
 {#if menu}
   <TileMenu gif={menu} onedit={(g) => (editing = g)} onselect={(g) => selection.start(g.id)} onclose={() => (menu = null)} />

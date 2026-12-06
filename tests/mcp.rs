@@ -380,3 +380,50 @@ async fn hidden_hashtags_stay_hidden() {
     let r = call(&h, &key, "list_tags", json!({})).await;
     assert_eq!(r["structuredContent"]["tags"], json!([{"name": "public", "count": 1}]));
 }
+
+#[tokio::test]
+async fn mcp_tag_item_puts_items_into_review_list() {
+    let h = Harness::new().await;
+    let a = h.add_gif(1, "").await;
+    let b = h.add_gif(2, "cat").await;
+    let clip = video_with_sound(h.dir.path(), "clip.mp4", "160x120", 2, "aac", 1);
+    let (s, v) = h.add("?kind=video&wait=60", clip).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (a, b, v) = (a["id"].as_str().unwrap(), b["id"].as_str().unwrap(), v["id"].as_str().unwrap());
+
+    // Nothing in review initially.
+    let (_, st) = h.call("GET", "/api/v1/stats", None).await;
+    assert_eq!(st["review"], 0);
+
+    // Failed MCP tag_item must not put the item in review.
+    let r = call(&h, &h.token, "tag_item", json!({"id": b, "add": ["bad tag!"]})).await;
+    assert!(is_error(&r));
+    let (_, g) = h.call("GET", &format!("/api/v1/gifs/{b}"), None).await;
+    assert!(g["review_at"].is_null());
+
+    // Tagging via MCP (add, set, description) marks each item for review.
+    let r = call(&h, &h.token, "tag_item", json!({"id": a, "add": ["cat"], "description": "kitty"})).await;
+    assert!(!is_error(&r), "{r}");
+    let r = call(&h, &h.token, "tag_item", json!({"id": b, "set": ["dog"]})).await;
+    assert!(!is_error(&r), "{r}");
+    let r = call(&h, &h.token, "tag_item", json!({"id": v, "add": ["sound"]})).await;
+    assert!(!is_error(&r), "{r}");
+
+    let (_, st) = h.call("GET", "/api/v1/stats", None).await;
+    assert_eq!(st["review"], 3);
+
+    // Default kind=gif hides videos; kind=any includes them.
+    let (_, gifs_only) = h.call("GET", "/api/v1/gifs?review=true", None).await;
+    assert_eq!(gifs_only["items"].as_array().unwrap().len(), 2);
+    let (_, all_review) = h.call("GET", "/api/v1/gifs?review=true&kind=any", None).await;
+    assert_eq!(all_review["items"].as_array().unwrap().len(), 3);
+    assert!(all_review["items"][0]["review_at"].is_string());
+
+    // review/next walks all kinds.
+    let (_, n1) = h.call("GET", "/api/v1/gifs/review/next", None).await;
+    assert_eq!(n1["total"], 3);
+    assert_eq!(n1["remaining"], 2);
+    let first_id = n1["item"]["id"].as_str().unwrap();
+    let (_, n2) = h.call("GET", &format!("/api/v1/gifs/review/next?after={first_id}"), None).await;
+    assert_eq!(n2["remaining"], 1);
+}

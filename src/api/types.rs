@@ -32,6 +32,7 @@ pub struct GifObject {
     pub source: SourceObject,
     pub created_at: String,
     pub sorted_at: Option<String>,
+    pub review_at: Option<String>,
     /// Public share page with OpenGraph tags.
     pub page_url: String,
     pub media: Option<MediaObject>,
@@ -113,6 +114,7 @@ impl GifObject {
             source: SourceObject { kind: row.source, id: row.source_id },
             created_at: rfc3339(row.created_at),
             sorted_at: row.sorted_at.map(rfc3339),
+            review_at: row.review_at.map(rfc3339),
             has_alpha: row.has_alpha != 0,
             has_audio: row.has_audio != 0,
             kind: row.kind,

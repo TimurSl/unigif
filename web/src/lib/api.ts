@@ -39,6 +39,7 @@ export interface Gif {
   source: { type: string; id: string | null };
   created_at: string;
   sorted_at: string | null;
+  review_at: string | null;
   /** Public share page (OpenGraph tags, so a pasted link unfurls). */
   page_url: string;
   media: {
@@ -95,6 +96,7 @@ export interface Session {
 export interface Stats {
   gifs: number;
   unsorted: number;
+  review: number;
   tags: number;
   trash: number;
   bytes_stored: number;
@@ -204,6 +206,7 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
 export interface ListParams {
   q?: string;
   unsorted?: boolean;
+  review?: boolean;
   /** The server lists GIFs only unless told otherwise. */
   kind?: Kind | 'any';
   /** The trash instead of the library (needs the delete scope). */
@@ -211,6 +214,13 @@ export interface ListParams {
   sort?: 'new' | 'old' | 'used';
   limit?: number;
   cursor?: string | null;
+}
+
+export interface ReviewImportResult {
+  added: number;
+  already_in_review: number;
+  not_found: string[];
+  invalid: number;
 }
 
 export const api = {
@@ -230,6 +240,11 @@ export const api = {
   getGif: (id: string) => request<Gif>('GET', `/gifs/${id}`),
   unsortedNext: (after: string | undefined, sort: 'new' | 'old') =>
     request<{ item: Gif | null; remaining: number; total: number }>('GET', `/gifs/unsorted/next${qs({ after, sort })}`),
+  reviewNext: (after: string | undefined, sort: 'new' | 'old') =>
+    request<{ item: Gif | null; remaining: number; total: number }>('GET', `/gifs/review/next${qs({ after, sort })}`),
+  patchGif: (id: string, body: { tags?: string[]; description?: string | null; review?: boolean }) =>
+    request<Gif>('PATCH', `/gifs/${id}`, { body }),
+  importReview: (text: string) => request<ReviewImportResult>('POST', '/gifs/review/import', { body: { text } }),
   setTags: (id: string, tags: string[]) => request<Gif>('PATCH', `/gifs/${id}`, { body: { tags } }),
   /** An empty string clears it. */
   setDescription: (id: string, description: string) =>
@@ -249,7 +264,7 @@ export const api = {
   duplicates: (p: { kind?: Kind | 'any'; distance?: number; limit?: number } = {}) =>
     request<Duplicates>('GET', `/gifs/duplicates${qs({ ...p })}`),
   /** All or nothing, at most 500 ids. */
-  batch: (ids: string[], change: { add?: string[]; remove?: string[]; trash?: boolean }) =>
+  batch: (ids: string[], change: { add?: string[]; remove?: string[]; review?: boolean; trash?: boolean }) =>
     request<{ updated: number; not_found: string[] }>('POST', '/gifs/batch', { body: { ids, ...change } }),
 
   listTags: (p: { q?: string; sort?: 'recent' | 'popular' | 'alpha'; limit?: number }) =>

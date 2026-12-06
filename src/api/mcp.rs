@@ -23,7 +23,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Map, Value};
 
-use super::extract::{ApiJson, ApiQuery};
+use super::extract::ApiQuery;
 use super::types::GifObject;
 use super::{gifs, tags as tag_api};
 use crate::app::App;
@@ -43,7 +43,8 @@ an item without any is \"unsorted\". To tag:
 or video, one image for a still.
 3. `list_tags` shows the hashtags already in use. Reuse them where they fit, so searches stay \
 consistent, and add new ones only for what they do not cover.
-4. `tag_item` adds hashtags (and optionally a short description, used as alt text).
+4. `tag_item` adds hashtags (and optionally a short description, used as alt text). \
+Items tagged with `tag_item` are placed in the owner's Review list.
 Hashtags are lower-case letters, digits and underscores, at most 64 characters, at most 32 per \
 item; a leading # is optional. Typical hashtags name the subject (cat, dog), the action \
 (dancing, facepalm), the emotion or reaction (happy, shocked, thumbs_up) and the source \
@@ -488,10 +489,10 @@ async fn tag_item(app: &App, p: &Principal, args: &Map<String, Value>) -> ToolRe
     let add = opt_list(args, "add")?.unwrap_or_default();
     let remove = opt_list(args, "remove")?.unwrap_or_default();
     let set = opt_list(args, "set")?;
-    let description = match args.get("description") {
+    let description: Option<Option<String>> = match args.get("description") {
         None => None,
-        Some(Value::Null) => Some(Value::Null),
-        Some(Value::String(s)) => Some(json!(s)),
+        Some(Value::Null) => Some(None),
+        Some(Value::String(s)) => Some(Some(s.clone())),
         Some(_) => return Err(bad("description must be a string or null")),
     };
     if set.is_some() && !(add.is_empty() && remove.is_empty()) {
@@ -501,26 +502,6 @@ async fn tag_item(app: &App, p: &Principal, args: &Map<String, Value>) -> ToolRe
         return Err(bad("nothing to change: send add, remove, set and/or description"));
     }
 
-    let mut last = None;
-    if set.is_some() || description.is_some() {
-        let mut body = Map::new();
-        if let Some(s) = set {
-            body.insert("tags".into(), json!(s));
-        }
-        if let Some(d) = description {
-            body.insert("description".into(), d);
-        }
-        let body = serde_json::from_value(Value::Object(body)).map_err(|e| bad(e.to_string()))?;
-        let Json(g) =
-            gifs::patch(State(app.clone()), Auth(p.clone()), Path(id.clone()), ApiJson(body)).await?;
-        last = Some(g);
-    }
-    if !add.is_empty() || !remove.is_empty() {
-        let body = serde_json::from_value(json!({ "add": add, "remove": remove }))
-            .map_err(|e| bad(e.to_string()))?;
-        let Json(g) = gifs::edit_tags(State(app.clone()), Auth(p.clone()), Path(id), ApiJson(body)).await?;
-        last = Some(g);
-    }
-    let g = last.expect("one of the edits ran");
+    let g = gifs::apply_mcp_tag(app, p, &id, add, remove, set, description).await?;
     Ok(structured(summary(&g)))
 }

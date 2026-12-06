@@ -1,5 +1,6 @@
 //! `/gifs`: quick add, list and search, edit, trash, usage, the unsorted queue and batch edits.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::extract::{FromRequest, Multipart, Path, RawQuery, Request, State};
@@ -18,7 +19,7 @@ use crate::db::now_ms;
 use crate::error::ApiError;
 use crate::ingest::{self, AddRequest, Upload};
 use crate::tags::{self, AddTagsError};
-use crate::{fetch, media};
+use crate::{fetch, media, review};
 
 const MAX_LIMIT: i64 = 100;
 const MAX_BATCH: usize = 500;
@@ -316,6 +317,7 @@ pub async fn list(
                 Err(_) => params.impossible = true,
             },
             "unsorted" => params.unsorted = parse_bool(v)?,
+            "review" => params.review = parse_bool(v)?,
             "trash" => params.trash = parse_bool(v)?,
             "sort" => {
                 params.sort = Sort::parse(v)
@@ -359,11 +361,11 @@ pub struct NextQuery {
     sort: Option<String>,
 }
 
-/// The next unsorted GIF after `after` (which may already have been sorted).
-pub async fn unsorted_next(
-    State(app): State<App>,
-    Auth(p): Auth,
-    ApiQuery(q): ApiQuery<NextQuery>,
+async fn queue_next(
+    app: &App,
+    p: &Principal,
+    q: NextQuery,
+    mut params: ListParams,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     p.require(Scope::Read)?;
     let sort = match q.sort.as_deref() {
@@ -374,8 +376,9 @@ pub async fn unsorted_next(
         },
     };
     let vis = p.visibility();
-    let mut params =
-        ListParams { unsorted: true, sort, limit: 1, statuses: default_statuses(), ..Default::default() };
+    params.sort = sort;
+    params.limit = 1;
+    params.statuses = default_statuses();
     let total = gifs::count(&app.db, &params, &vis).await?;
     if let Some(after) = q.after.as_deref().filter(|a| media::valid_id(a)) {
         if let Some(row) = gifs::get(&app.db, after).await? {
@@ -385,10 +388,28 @@ pub async fn unsorted_next(
     let (rows, _) = gifs::list(&app.db, &params, &vis).await?;
     let remaining = (gifs::count(&app.db, &params, &vis).await? - rows.len() as i64).max(0);
     let item = match rows.into_iter().next() {
-        Some(r) => Some(object(&app, r).await?),
+        Some(r) => Some(object(app, r).await?),
         None => None,
     };
     Ok(Json(json!({ "item": item, "remaining": remaining, "total": total })))
+}
+
+/// The next unsorted GIF after `after` (which may already have been sorted).
+pub async fn unsorted_next(
+    State(app): State<App>,
+    Auth(p): Auth,
+    ApiQuery(q): ApiQuery<NextQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    queue_next(&app, &p, q, ListParams { unsorted: true, ..Default::default() }).await
+}
+
+/// The next GIF awaiting review after `after`.
+pub async fn review_next(
+    State(app): State<App>,
+    Auth(p): Auth,
+    ApiQuery(q): ApiQuery<NextQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    queue_next(&app, &p, q, ListParams { review: true, ..Default::default() }).await
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +421,7 @@ pub struct PatchBody {
     tags: Option<TagInput>,
     #[serde(default, deserialize_with = "super::extract::double_option")]
     description: Option<Option<String>>,
+    review: Option<bool>,
 }
 
 pub async fn patch(
@@ -409,8 +431,8 @@ pub async fn patch(
     ApiJson(b): ApiJson<PatchBody>,
 ) -> Result<Json<GifObject>, ApiError> {
     p.require(Scope::Tag)?;
-    if b.tags.is_none() && b.description.is_none() {
-        return Err(ApiError::BadRequest("send tags and/or description".into()));
+    if b.tags.is_none() && b.description.is_none() && b.review.is_none() {
+        return Err(ApiError::BadRequest("send tags, description and/or review".into()));
     }
     let row = visible(&app, &p, &id, Trash::Without).await?;
     let new_tags = b.tags.as_ref().map(TagInput::normalise).transpose()?;
@@ -433,10 +455,62 @@ pub async fn patch(
             .execute(&mut *tx)
             .await?;
     }
+    if let Some(review) = b.review {
+        gifs::set_review(&mut tx, &row.id, review, now).await?;
+    }
     tx.commit().await?;
     app.emit("gif.tagged", &row.id);
     let row = gifs::get(&app.db, &row.id).await?.ok_or_else(not_found)?;
     Ok(Json(object(&app, row).await?))
+}
+
+/// Apply an MCP `tag_item` edit and put the item onto the owner's review list
+/// in one atomic transaction before emitting a single `gif.tagged` event.
+pub(crate) async fn apply_mcp_tag(
+    app: &App,
+    p: &Principal,
+    id: &str,
+    add: Vec<String>,
+    remove: Vec<String>,
+    set: Option<Vec<String>>,
+    description: Option<Option<String>>,
+) -> Result<GifObject, ApiError> {
+    p.require(Scope::Tag)?;
+    let row = visible(app, p, id, Trash::Without).await?;
+    let set =
+        set.map(|s| tags::normalize_all(&s)).transpose().map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let add = tags::normalize_all(&add).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let remove = tags::normalize_all(&remove).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    if let Some(t) = &set {
+        check_not_denied(p, t)?;
+    }
+    check_not_denied(p, &add)?;
+    if let Some(Some(d)) = &description {
+        check_description(&Some(d.clone()))?;
+    }
+
+    let now = now_ms();
+    let mut tx = crate::db::begin_write(&app.db).await?;
+    if let Some(t) = &set {
+        tags::replace_tags(&mut tx, &row.id, t, now).await.map_err(map_tag_error)?;
+    }
+    if !add.is_empty() || !remove.is_empty() {
+        tags::remove_tags(&mut tx, &row.id, &remove).await?;
+        tags::add_tags(&mut tx, &row.id, &add, now).await.map_err(map_tag_error)?;
+    }
+    if let Some(d) = &description {
+        let d = d.as_deref().filter(|s| !s.is_empty());
+        sqlx::query("UPDATE gifs SET description = ? WHERE id = ?")
+            .bind(d)
+            .bind(&row.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    gifs::touch_review(&mut tx, &row.id, now).await?;
+    tx.commit().await?;
+    app.emit("gif.tagged", &row.id);
+    let row = gifs::get(&app.db, &row.id).await?.ok_or_else(not_found)?;
+    object(app, row).await
 }
 
 #[derive(Deserialize)]
@@ -658,6 +732,7 @@ pub struct BatchBody {
     add: Vec<String>,
     #[serde(default)]
     remove: Vec<String>,
+    review: Option<bool>,
     #[serde(default)]
     trash: bool,
 }
@@ -668,10 +743,10 @@ pub async fn batch(
     ApiJson(b): ApiJson<BatchBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let tagging = !b.add.is_empty() || !b.remove.is_empty();
-    if !tagging && !b.trash {
-        return Err(ApiError::BadRequest("send add, remove and/or trash".into()));
+    if !tagging && !b.trash && b.review.is_none() {
+        return Err(ApiError::BadRequest("send add, remove, review and/or trash".into()));
     }
-    if tagging {
+    if tagging || b.review.is_some() {
         p.require(Scope::Tag)?;
     }
     if b.trash {
@@ -686,7 +761,7 @@ pub async fn batch(
 
     let vis = p.visibility();
     let now = now_ms();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let (mut updated, mut missing) = (Vec::new(), Vec::new());
     // One transaction: either every visible GIF is changed or none is.
     let mut tx = crate::db::begin_write(&app.db).await?;
@@ -704,6 +779,9 @@ pub async fn batch(
             tags::remove_tags(&mut tx, &row.id, &remove).await?;
             tags::add_tags(&mut tx, &row.id, &add, now).await.map_err(map_tag_error)?;
         }
+        if let Some(review) = b.review {
+            gifs::set_review(&mut tx, &row.id, review, now).await?;
+        }
         if b.trash {
             gifs::trash(&mut tx, &row.id, now).await?;
         }
@@ -714,4 +792,94 @@ pub async fn batch(
         app.emit(if b.trash { "gif.deleted" } else { "gif.tagged" }, id);
     }
     Ok(Json(json!({ "updated": updated.len(), "not_found": missing })))
+}
+
+// ---------------------------------------------------------------------------
+// Review list import
+// ---------------------------------------------------------------------------
+
+const MAX_REVIEW_IMPORT_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct ReviewImportBody {
+    text: Option<String>,
+    ids: Option<Vec<String>>,
+}
+
+/// `POST /gifs/review/import`: mark existing visible GIFs from a link/ID list as awaiting review.
+pub async fn import_review(
+    State(app): State<App>,
+    Auth(p): Auth,
+    req: Request,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    p.require(Scope::Tag)?;
+    let content_type = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if let Some(len) = req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        if len > MAX_REVIEW_IMPORT_BYTES {
+            return Err(ApiError::TooLarge { limit: MAX_REVIEW_IMPORT_BYTES as u64 });
+        }
+    }
+    let bytes = axum::body::to_bytes(req.into_body(), MAX_REVIEW_IMPORT_BYTES).await.map_err(|e| {
+        let msg = e.to_string();
+        if msg.contains("length limit exceeded") {
+            ApiError::TooLarge { limit: MAX_REVIEW_IMPORT_BYTES as u64 }
+        } else {
+            ApiError::BadRequest(format!("reading request body: {msg}"))
+        }
+    })?;
+
+    let (ids, invalid) = if content_type.starts_with("text/plain") {
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| ApiError::BadRequest("request body must be valid UTF-8".into()))?;
+        let parsed = review::parse_ids(text);
+        (parsed.ids, parsed.invalid)
+    } else {
+        let body: ReviewImportBody =
+            serde_json::from_slice(&bytes).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        if body.text.is_none() && body.ids.is_none() {
+            return Err(ApiError::BadRequest("send text and/or ids".into()));
+        }
+        let mut parsed = body.text.as_deref().map(review::parse_ids).unwrap_or_default();
+        if let Some(extra) = body.ids {
+            let mut seen: HashSet<String> = parsed.ids.iter().cloned().collect();
+            for entry in extra {
+                if let Some(id) = review::extract_id(&entry) {
+                    if seen.insert(id.clone()) {
+                        parsed.ids.push(id);
+                    }
+                } else if !entry.trim().is_empty() {
+                    parsed.invalid += 1;
+                }
+            }
+        }
+        (parsed.ids, parsed.invalid)
+    };
+
+    if ids.len() > review::MAX_IMPORT {
+        return Err(ApiError::BadRequest(format!(
+            "at most {} items may be imported at once",
+            review::MAX_IMPORT
+        )));
+    }
+
+    let outcome = review::import_ids(&app.db, &ids, &p.visibility(), now_ms()).await?;
+    for id in &outcome.updated_ids {
+        app.emit("gif.tagged", id);
+    }
+    Ok(Json(json!({
+        "added": outcome.added,
+        "already_in_review": outcome.already_in_review,
+        "not_found": outcome.not_found,
+        "invalid": invalid,
+    })))
 }

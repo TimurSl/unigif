@@ -16,6 +16,7 @@ pub mod import;
 pub mod ingest;
 pub mod janitor;
 pub mod media;
+pub mod review;
 pub mod search;
 pub mod tags;
 pub mod web;

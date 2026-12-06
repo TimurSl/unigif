@@ -9,9 +9,10 @@ use unigif::app::{App, AppState};
 use unigif::auth::keys::{self, MintParams};
 use unigif::auth::{accounts, Scopes};
 use unigif::config::Config;
+use unigif::db::gifs::Visibility;
 use unigif::db::{keys as key_db, now_ms, users};
 use unigif::ingest::worker;
-use unigif::{api, backup, db, doctor, export, import, janitor, tags};
+use unigif::{api, backup, db, doctor, export, import, janitor, review, tags};
 
 #[derive(Parser)]
 #[command(name = "unigif", version, about = "Self-hosted, hashtag-first GIF library")]
@@ -65,6 +66,18 @@ enum Command {
         /// which remember each item's kind.
         #[arg(long, default_value = "gif", value_parser = ["gif", "video", "auto"])]
         kind: String,
+    },
+    /// Manage the MCP review list.
+    #[command(subcommand)]
+    Review(ReviewCommand),
+}
+
+#[derive(Subcommand)]
+enum ReviewCommand {
+    /// Import GIF links or IDs from a text file (or `-` for stdin) into the review list.
+    Import {
+        /// Path to a text file of URLs or GIF IDs, or `-` for stdin.
+        file: PathBuf,
     },
 }
 
@@ -275,6 +288,27 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 summary.added, summary.duplicates, summary.rejected, summary.failed
             );
             Ok(if summary.failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+        }
+        Command::Review(ReviewCommand::Import { file }) => {
+            use std::io::Read;
+            let text = if file == std::path::Path::new("-") {
+                let mut buf = String::new();
+                std::io::stdin().read_to_string(&mut buf).context("reading stdin")?;
+                buf
+            } else {
+                std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?
+            };
+            let parsed = review::parse_ids(&text);
+            let app = start(cfg, false).await?;
+            let outcome = review::import_ids(&app.db, &parsed.ids, &Visibility::all(), now_ms()).await?;
+            println!(
+                "review import: {} added, {} already in review, {} not found, {} unrecognised lines",
+                outcome.added,
+                outcome.already_in_review,
+                outcome.not_found.len(),
+                parsed.invalid
+            );
+            Ok(ExitCode::SUCCESS)
         }
     }
 }

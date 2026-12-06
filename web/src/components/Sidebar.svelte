@@ -22,6 +22,13 @@
         {#if app.stats && app.stats.unsorted > 0}<span class="badge" data-testid="unsorted-count">{app.stats.unsorted}</span>{/if}
       </a>
     </li>
+    <li class="review-tab">
+      <a class="tab" href="/review" class:current={route.view === 'review'} onclick={(e) => linkClick(e, '/review')}>
+        <svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
+        <span>Review</span>
+        {#if app.stats && app.stats.review > 0}<span class="badge" data-testid="review-count">{app.stats.review}</span>{/if}
+      </a>
+    </li>
     <li>
       <a class="tab" href="/search" class:current={route.view === 'search'} onclick={(e) => linkClick(e, '/search')}>
         <svg class="ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
@@ -237,7 +244,8 @@
       flex: 1;
     }
     .trash-tab,
-    .dupes-tab {
+    .dupes-tab,
+    .review-tab {
       display: none;
     }
     .phone-only {

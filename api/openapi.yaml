@@ -150,6 +150,7 @@ paths:
         - {name: q, in: query, schema: {type: string}, description: Search words}
         - {name: tag, in: query, schema: {type: string}, style: form, explode: true, description: A hashtag the GIF must carry; repeatable}
         - {name: unsorted, in: query, schema: {type: boolean}, description: Only GIFs without hashtags}
+        - {name: review, in: query, schema: {type: boolean}, description: Only items awaiting review}
         - {name: kind, in: query, schema: {type: string, enum: [gif, video, any], default: gif}, description: "Which items to list. Defaults to `gif`, so clients written before videos existed never get one"}
         - {name: sort, in: query, schema: {type: string, enum: [new, old, used], default: new}, description: "`used` orders by use count, then recency"}
         - {name: status, in: query, schema: {type: string, default: "ready,processing"}, description: Comma-separated statuses to include}
@@ -242,6 +243,48 @@ paths:
         "400": {$ref: '#/components/responses/Problem'}
         "401": {$ref: '#/components/responses/Problem'}
         "403": {$ref: '#/components/responses/Problem'}
+  /gifs/review/next:
+    get:
+      tags: [gifs]
+      summary: The next item awaiting review after `after`, and how many are left
+      x-scope: read
+      parameters:
+        - {name: after, in: query, schema: {type: string}, description: Id of the item just reviewed}
+        - {name: sort, in: query, schema: {type: string, enum: [new, old], default: new}}
+      responses:
+        "200":
+          description: The next item (`null` at the end of the queue)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UnsortedNext'}
+        "400": {$ref: '#/components/responses/Problem'}
+        "401": {$ref: '#/components/responses/Problem'}
+        "403": {$ref: '#/components/responses/Problem'}
+  /gifs/review/import:
+    post:
+      tags: [gifs]
+      summary: Add existing items to the review list from a list of URLs or IDs
+      description: |
+        Accepts newline-, space-, or comma-separated GIF IDs or Unigif URLs (`?gif=<id>`, `/g/<id>`, `/m/<id>/…`).
+        Existing visible items not already in the review list are marked for review.
+      x-scope: tag
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReviewImportRequest'}
+          text/plain:
+            schema: {type: string}
+      responses:
+        "200":
+          description: Import summary
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewImportResult'}
+        "400": {$ref: '#/components/responses/Problem'}
+        "401": {$ref: '#/components/responses/Problem'}
+        "403": {$ref: '#/components/responses/Problem'}
+        "413": {$ref: '#/components/responses/Problem'}
   /gifs/batch:
     post:
       tags: [gifs]
@@ -709,7 +752,8 @@ paths:
         `tools/list`, `tools/call`. Tools, each offered only to a key with its scope: `list_items` (read; list or
         search, `unsorted: true` for items without hashtags), `view_item` (read; an animation or video as 10 JPEG
         frames at 10 %, 20 %, … 100 % of its length, a still image as 1), `list_tags` (read) and `tag_item` (tag;
-        add, remove or set hashtags and the description). Hidden hashtags and rate limits apply as usual.
+        add, remove or set hashtags and the description; items tagged via MCP are placed in the Review list).
+        Hidden hashtags and rate limits apply as usual.
         See `docs/mcp.md` for client set-up.
       x-scope: any
       requestBody:
@@ -908,7 +952,7 @@ components:
           oneOf: [{$ref: '#/components/schemas/MediaFile'}, {type: "null"}]
     Gif:
       type: object
-      required: [id, kind, status, tags, description, width, height, duration_ms, has_alpha, has_audio, bytes_original, original_kept, thumbhash, source, created_at, sorted_at, page_url, media]
+      required: [id, kind, status, tags, description, width, height, duration_ms, has_alpha, has_audio, bytes_original, original_kept, thumbhash, source, created_at, sorted_at, review_at, page_url, media]
       properties:
         id: {type: string, minLength: 12, maxLength: 12}
         kind: {type: string, enum: [gif, video], description: "`video`: `media.mp4` keeps the sound and `media.preview_mp4` (silent) covers only the first seconds (`video.previewSecs`); send it as a video, not as a GIF"}
@@ -934,6 +978,7 @@ components:
             id: {type: [string, "null"]}
         created_at: {type: string, format: date-time}
         sorted_at: {type: [string, "null"], format: date-time, description: Null while the GIF has no hashtags}
+        review_at: {type: [string, "null"], format: date-time, description: Set when tagged through MCP or imported into the review list; null once reviewed}
         media:
           oneOf: [{$ref: '#/components/schemas/Media'}, {type: "null"}]
         duplicate: {type: boolean, description: Present and true when the upload matched an existing GIF}
@@ -976,6 +1021,7 @@ components:
             - {type: array, items: {type: string}}
             - {type: string}
         description: {type: [string, "null"]}
+        review: {type: boolean, description: "Put into (`true`) or take out of (`false`) the review list"}
     TagEdit:
       type: object
       properties:
@@ -988,7 +1034,21 @@ components:
         ids: {type: array, items: {type: string}, minItems: 1, maxItems: 500}
         add: {type: array, items: {type: string}}
         remove: {type: array, items: {type: string}}
+        review: {type: boolean}
         trash: {type: boolean}
+    ReviewImportRequest:
+      type: object
+      properties:
+        text: {type: string, description: Text containing GIF IDs or URLs}
+        ids: {type: array, items: {type: string}, description: List of GIF IDs or URLs}
+    ReviewImportResult:
+      type: object
+      required: [added, already_in_review, not_found, invalid]
+      properties:
+        added: {type: integer}
+        already_in_review: {type: integer}
+        not_found: {type: array, items: {type: string}}
+        invalid: {type: integer}
     ConvertRequest:
       type: object
       properties:
@@ -1120,10 +1180,11 @@ components:
         expires_at: {type: [string, "null"], format: date-time}
     Stats:
       type: object
-      required: [gifs, unsorted, tags, trash, bytes_stored, bytes_original, bytes_saved, cache_files, cache_bytes, cache_limit]
+      required: [gifs, unsorted, review, tags, trash, bytes_stored, bytes_original, bytes_saved, cache_files, cache_bytes, cache_limit]
       properties:
         gifs: {type: integer}
         unsorted: {type: integer}
+        review: {type: integer}
         tags: {type: integer}
         trash: {type: integer}
         bytes_stored: {type: integer}
